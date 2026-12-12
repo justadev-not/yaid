@@ -1,0 +1,13 @@
+[service]
+type = oneshot
+exec = /usr/share/yaid/alpine/helpers/boot-task
+arg = fsck
+output = null
+stderr = log
+
+[dependencies]
+requires = devices.service
+
+[timeouts]
+start = 5m
+stop = 10s

@@ -1,0 +1,14 @@
+[service]
+type = simple
+exec = @DBUS@
+arg = --system
+arg = --nofork
+arg = --nopidfile
+output = null
+stderr = log
+
+[dependencies]
+requires = dbus-prepare.service
+
+[restart]
+policy = on-failure

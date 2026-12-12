@@ -1,0 +1,29 @@
+[service]
+type = simple
+after_boot = true
+exec = /bin/busybox
+arg = getty
+arg = 38400
+arg = @TTY@
+arg = linux
+output = null
+input = console
+
+[dependencies]
+requires = boot.target
+after = dhcp.service
+after = network-ready.service
+after = syslog.service
+after = klogd.service
+after = sshd.service
+after = crond.service
+
+[restart]
+policy = always
+delay = 1s
+limit = 16
+interval = 60s
+
+[timeouts]
+start = 30s
+stop = 10s

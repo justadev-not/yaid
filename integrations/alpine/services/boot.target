@@ -1,0 +1,12 @@
+[service]
+type = target
+
+[dependencies]
+requires = localmount.service
+requires = runtime.service
+requires = devices.service
+wants = swap.service
+wants = hostname.service
+wants = sysctl.service
+wants = seedrng.service
+wants = modules.service

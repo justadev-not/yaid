@@ -1,0 +1,12 @@
+[service]
+type = target
+
+[dependencies]
+requires = boot.target
+wants = getty.service
+wants = network-ready.service
+wants = syslog.service
+wants = klogd.service
+wants = sshd.service
+wants = crond.service
+wants = elogind-ready.service

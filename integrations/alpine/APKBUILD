@@ -1,0 +1,59 @@
+# Local package recipe.
+pkgname=yaid
+pkgver=0.1.0
+pkgrel=0
+pkgdesc="Yet Another Initialization Daemon and administration utilities"
+url="https://github.com/justadev-not/yaid"
+arch="x86_64 aarch64 riscv64"
+license="Apache-2.0"
+makedepends="cargo rust lld binutils"
+subpackages="$pkgname-doc"
+options="!check !strip"
+source="yaid-0.1.0-source.tar.gz"
+builddir="$srcdir/yaid-0.1.0"
+
+_native_target() {
+    rustc -Vv | sed -n 's/^host: //p'
+}
+
+build() {
+    local host flags
+    host=$(_native_target)
+    case "$host" in
+        x86_64-*-linux-musl|aarch64-*-linux-musl|riscv64gc-*-linux-musl|riscv64-*-linux-musl) ;;
+        *) echo "Unsupported native Rust target: $host" >&2; return 1;;
+    esac
+    unset CARGO_ENCODED_RUSTFLAGS
+    flags='-C linker=ld.lld -C linker-flavor=ld.lld -C relocation-model=static -C target-feature=-crt-static -C link-arg=-static -C link-arg=-no-pie -C link-arg=-z -C link-arg=noexecstack'
+    # Upstream musl targets bundle CRT objects; Alpine's native target does not.
+    case "$host" in *-unknown-linux-musl) flags="$flags -C link-self-contained=no";; esac
+    case "$host" in riscv64*) flags="$flags -C link-arg=--no-relax";; esac
+    export RUSTFLAGS="$flags"
+    cargo build --offline --locked --release --workspace --target "$host"
+    for exe in yaid yaau yaesh; do
+        sh scripts/audit-elf.sh "target/$host/release/$exe"
+    done
+}
+
+package() {
+    local host profile file
+    host=$(_native_target)
+    for exe in yaid yaau yaesh; do
+        install -Dm755 "target/$host/release/$exe" "$pkgdir/usr/bin/$exe"
+    done
+    profile="$pkgdir/usr/share/yaid/alpine"
+    install -Dm755 integrations/alpine/apply-profile "$profile/apply-profile"
+    install -Dm755 integrations/alpine/helpers/boot-task "$profile/helpers/boot-task"
+    install -Dm644 integrations/alpine/yaid.conf "$profile/yaid.conf"
+    for file in integrations/alpine/services/*; do
+        install -Dm644 "$file" "$profile/services/${file##*/}"
+    done
+    for file in integrations/alpine/desktop/*; do
+        install -Dm644 "$file" "$profile/desktop/${file##*/}"
+    done
+    for file in docs/*.md; do
+        install -Dm644 "$file" "$pkgdir/usr/share/doc/yaid/${file##*/}"
+    done
+    install -Dm644 LICENSE "$pkgdir/usr/share/licenses/yaid/LICENSE"
+}
+# Run abuild checksum after placing the released source archive alongside this file.

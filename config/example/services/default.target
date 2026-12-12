@@ -1,0 +1,6 @@
+[service]
+type = target
+
+[dependencies]
+requires = startup.service
+# Add explicitly configured services here. No implicit auto-enablement.

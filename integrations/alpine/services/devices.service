@@ -1,0 +1,13 @@
+[service]
+type = oneshot
+exec = /usr/share/yaid/alpine/helpers/boot-task
+arg = devices
+output = null
+stderr = log
+
+[dependencies]
+after = modules.service
+
+[timeouts]
+start = 30s
+stop = 10s

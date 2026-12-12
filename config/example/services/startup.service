@@ -1,0 +1,8 @@
+# Example only: replace /bin/true with an executable available on your system.
+[service]
+type = oneshot
+exec = /bin/true
+output = console
+
+[timeouts]
+start = 30s

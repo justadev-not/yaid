@@ -1,0 +1,10 @@
+/target/
+*.cpio
+*.cpio.gz
+/results-*/
+__pycache__/
+*.pyc
+/dist/
+
+/yaid-builds/
+*.qcow2

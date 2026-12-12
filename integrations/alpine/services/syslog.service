@@ -1,0 +1,20 @@
+[service]
+type = simple
+exec = /bin/busybox
+arg = syslogd
+arg = -n
+output = null
+stderr = log
+
+[dependencies]
+requires = boot.target
+
+[restart]
+policy = always
+delay = 1s
+limit = 16
+interval = 60s
+
+[timeouts]
+start = 30s
+stop = 10s

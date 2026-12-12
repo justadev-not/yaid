@@ -1,0 +1,21 @@
+[service]
+type = simple
+exec = /usr/sbin/sshd
+arg = -D
+output = null
+stderr = log
+
+[dependencies]
+requires = ssh-keygen.service
+after = syslog.service
+after = dhcp.service
+
+[restart]
+policy = on-failure
+delay = 1s
+limit = 16
+interval = 60s
+
+[timeouts]
+start = 30s
+stop = 10s

@@ -1,0 +1,97 @@
+#!/bin/sh
+# Explicit opt-in; never replaces an existing active configuration.
+set -eu
+[ "$(id -u)" = 0 ] || { echo 'Run as root.' >&2; exit 1; }
+iface=${1:-eth0}
+tty=${2:-tty1}
+profile=${3:-minimal}
+recovery_tty=${4:-}
+[ "$#" -le 4 ] || exit 2
+case "$iface" in ''|*[!a-zA-Z0-9_.-]*) exit 2;; esac
+case "$tty" in ''|*[!a-zA-Z0-9_-]*) exit 2;; esac
+case "$profile" in minimal|desktop) ;; *) echo 'Usage: apply-profile [IFACE] [TTY] [minimal|desktop] [RECOVERY_TTY]' >&2; exit 2;; esac
+[ -d "/sys/class/net/$iface" ] || { echo "No interface $iface" >&2; exit 1; }
+[ -c "/dev/$tty" ] || { echo "No terminal /dev/$tty" >&2; exit 1; }
+if [ -n "$recovery_tty" ]; then
+    case "$recovery_tty" in *[!a-zA-Z0-9_-]*) exit 2;; esac
+    [ "$recovery_tty" != "$tty" ] && [ -c "/dev/$recovery_tty" ] || { echo "Invalid recovery terminal" >&2; exit 1; }
+fi
+[ ! -e /etc/yaid ] && [ ! -L /etc/yaid ] || { echo 'Back up /etc/yaid and move it aside first.' >&2; exit 1; }
+for cmd in fsck mount swapon swapoff modprobe hostname sysctl ip ssh-keygen; do
+    command -v "$cmd" >/dev/null || { echo "Missing $cmd" >&2; exit 1; }
+done
+[ -x /usr/sbin/sshd ] && [ -x /usr/share/udhcpc/default.script ] || { echo 'Missing sshd or DHCP hook' >&2; exit 1; }
+for app in mdev udhcpc getty syslogd klogd crond; do
+    /bin/busybox --list | grep -Fxq "$app" || { echo "Missing BusyBox applet $app" >&2; exit 1; }
+done
+udevd= dbus= elogind= login=
+if [ "$profile" = desktop ]; then
+    # Select a real PAM login from an installed provider, never the BusyBox
+    # applet that might be found first in PATH.
+    for provider in shadow-login util-linux-login; do
+        apk info -e "$provider" >/dev/null 2>&1 || continue
+        for candidate in $(apk info -L "$provider" | awk '$0 ~ /^\/?(usr\/)?(s?bin)\/login$/ {print}'); do
+            candidate=/${candidate#/}
+            real=$(readlink -f "$candidate" || :)
+            if [ -n "$real" ] && [ -x "$real" ] && [ "$real" != "$(readlink -f /bin/busybox)" ]; then login=$real; break 2; fi
+        done
+    done
+    [ -n "$login" ] || { echo "Missing PAM login provider (shadow-login or util-linux-login)" >&2; exit 1; }
+    [ -r /usr/lib/security/pam_elogind.so ] || [ -r /lib/security/pam_elogind.so ] || { echo "Missing pam_elogind.so" >&2; exit 1; }
+    # PAM prefers local policy over the distribution defaults, per service.
+    pam_config() {
+        if [ -e "/etc/pam.d/$1" ] || [ -L "/etc/pam.d/$1" ]; then
+            printf '%s\n' "/etc/pam.d/$1"
+        else
+            printf '%s\n' "/usr/lib/pam.d/$1"
+        fi
+    }
+    login_pam=$(pam_config login)
+    session_pam=$(pam_config base-session)
+    # Check the usual Alpine session chain without changing PAM policy.
+    if ! { [ -r "$login_pam" ] &&
+        { grep -Eq '^[[:space:]]*-?session[[:space:]].*pam_elogind\.so([[:space:]]|$)' "$login_pam" ||
+          { grep -Eq '^[[:space:]]*session[[:space:]]+(include|substack)[[:space:]]+base-session([[:space:]]|$)' "$login_pam" &&
+            [ -r "$session_pam" ] &&
+            grep -Eq '^[[:space:]]*-?session[[:space:]].*pam_elogind\.so([[:space:]]|$)' "$session_pam"; }; }; }; then
+        echo "PAM login must include pam_elogind; review $login_pam and $session_pam" >&2; exit 1
+    fi
+    echo "Using PAM login: $login"
+    for cmd in udevadm dbus-uuidgen dbus-send loginctl; do
+        command -v "$cmd" >/dev/null || { echo "Missing $cmd" >&2; exit 1; }
+    done
+    udevd=$(command -v udevd || :)
+    [ -n "$udevd" ] || { echo 'Missing udevd' >&2; exit 1; }
+    dbus=$(command -v dbus-daemon || :)
+    [ -n "$dbus" ] || { echo 'Missing dbus-daemon' >&2; exit 1; }
+    for path in /usr/libexec/elogind/elogind /usr/lib/elogind/elogind /lib/elogind/elogind; do
+        if [ -x "$path" ]; then elogind=$path; break; fi
+    done
+    [ -n "$elogind" ] || { echo 'Missing elogind executable' >&2; exit 1; }
+fi
+base=/usr/share/yaid/alpine
+umask 022
+# Build beside the final path, then rename. Never leave a partial profile.
+stage=$(mktemp -d /etc/.yaid-profile.XXXXXX)
+trap 'rm -rf "$stage"' EXIT HUP INT TERM
+chmod 755 "$stage"
+mkdir -m 755 "$stage/services"
+cp "$base/yaid.conf" "$stage/yaid.conf"
+render() {
+    sed -e "s|@IFACE@|$iface|g" -e "s|@TTY@|$tty|g" \
+        -e "s|@UDEVD@|$udevd|g" -e "s|@DBUS@|$dbus|g" \
+        -e "s|@ELOGIND@|$elogind|g" -e "s|@LOGIN@|$login|g" "$1" > "$stage/services/${1##*/}"
+}
+for path in "$base"/services/*; do render "$path"; done
+if [ "$profile" = desktop ]; then
+    for path in "$base"/desktop/*; do render "$path"; done
+fi
+if [ -n "$recovery_tty" ]; then
+    # Separate authenticated login, independent of optional network/desktop jobs.
+    printf '[service]\ntype = simple\nexec = /bin/busybox\narg = getty\narg = 115200\narg = %s\narg = vt100\noutput = null\ninput = null\n[dependencies]\nrequires = boot.target\n[restart]\npolicy = always\n' "$recovery_tty" > "$stage/services/getty-recovery.service"
+    printf 'wants = getty-recovery.service\n' >> "$stage/services/default.target"
+fi
+[ ! -e /etc/yaid ] && [ ! -L /etc/yaid ] || exit 1
+mv -T "$stage" /etc/yaid
+trap - EXIT HUP INT TERM
+echo "Native yaid $profile profile installed. Original init and OpenRC unchanged."

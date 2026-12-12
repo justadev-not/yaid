@@ -1,0 +1,13 @@
+[service]
+type = simple
+exec = @ELOGIND@
+cgroup = false
+output = null
+stderr = log
+
+[dependencies]
+requires = dbus-ready.service
+requires = devices.service
+
+[restart]
+policy = on-failure

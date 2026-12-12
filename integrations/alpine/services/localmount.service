@@ -1,0 +1,13 @@
+[service]
+type = oneshot
+exec = /usr/share/yaid/alpine/helpers/boot-task
+arg = localmount
+output = null
+stderr = log
+
+[dependencies]
+requires = rootfs.service
+
+[timeouts]
+start = 2m
+stop = 10s

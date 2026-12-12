@@ -1,0 +1,15 @@
+[package]
+name = "yaesh"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+yaid-common = { path = "../common" }
+
+[[bin]]
+name = "yaesh"
+path = "src/main.rs"
+test = false
+bench = false

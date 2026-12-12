@@ -1,0 +1,21 @@
+[service]
+type = simple
+exec = /bin/busybox
+arg = crond
+arg = -f
+output = null
+stderr = log
+
+[dependencies]
+requires = boot.target
+after = syslog.service
+
+[restart]
+policy = always
+delay = 1s
+limit = 16
+interval = 60s
+
+[timeouts]
+start = 30s
+stop = 10s

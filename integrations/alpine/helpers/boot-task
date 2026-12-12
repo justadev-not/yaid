@@ -1,0 +1,123 @@
+#!/bin/sh
+# Distribution integration, not part of PID 1. Reference: local ext4 VM.
+set -eu
+export PATH=/sbin:/bin:/usr/sbin:/usr/bin
+# First retries are fast, then back off to bound steady-state probe work.
+# Callers retain the original independent manager startup timeout.
+readiness_sleep() {
+    if [ "$1" -lt 10 ]; then sleep 0.05;
+    elif [ "$1" -lt 30 ]; then sleep 0.10;
+    else sleep 0.25; fi
+}
+case "${1:-}" in
+  modules)
+    # Process all configured modules, including arguments, without evaluating shell code.
+    # A missing optional module is reported but must not prevent later hardware setup.
+    warning=0
+    for file in /etc/modules /etc/modules-load.d/*.conf; do
+      [ -r "$file" ] || continue
+      set -f
+      while IFS= read -r line || [ -n "$line" ]; do
+        line=${line%%#*}
+        set -- $line
+        [ "$#" -gt 0 ] || continue
+        module=$1
+        shift
+        case "$module" in -*|*[!a-zA-Z0-9_-]*) echo "Invalid module name: $module" >&2; warning=1; continue;; esac
+        name=$(printf '%s' "$module" | tr '-' '_')
+        [ -d "/sys/module/$name" ] && continue
+        if grep -Eq "(^|/)$(printf '%s' "$module" | sed 's/[-_]/[-_]/g')\.ko$" "/lib/modules/$(uname -r)/modules.builtin" 2>/dev/null; then
+          continue
+        fi
+        modprobe "$module" "$@" || { echo "Optional module $module could not be loaded" >&2; warning=1; }
+      done < "$file"
+      set +f
+    done
+    [ "$warning" -eq 0 ] || exit 75
+    ;;
+  required-module)
+    shift
+    [ "$#" -gt 0 ] || exit 2
+    exec modprobe "$@"
+    ;;
+  devices) /bin/busybox mdev -s ;;
+  fsck)
+    # Never repair a mounted filesystem. The initramfs/offline checks root.
+    rc=0
+    fsck -A -p -M || rc=$?
+    case "$rc" in 0|1) ;; *) echo "fsck status $rc; manual recovery required" >&2; exit 1;; esac
+    ;;
+  rootfs) mount -o remount,rw / ;;
+  localmount) mount -a -t ext4,vfat ;;
+  swap) swapon -a ;;
+  swapoff) swapoff -a ;;
+  runtime)
+    mkdir -p /run/lock /run/sshd /var/log /tmp /var/tmp
+    chmod 0755 /run/lock /run/sshd
+    chmod 1777 /tmp /var/tmp
+    ;;
+  hostname)
+    if [ -s /etc/hostname ]; then hostname "$(cat /etc/hostname)"; fi
+    ;;
+  sysctl) sysctl --system ;;
+  seedrng)
+    if command -v seedrng >/dev/null; then seedrng;
+    elif [ -x /lib/rc/sbin/seedrng ]; then /lib/rc/sbin/seedrng;
+    elif [ -x /usr/libexec/rc/sbin/seedrng ]; then /usr/libexec/rc/sbin/seedrng;
+    elif [ -x /usr/lib/rc/sbin/seedrng ]; then /usr/lib/rc/sbin/seedrng;
+    else echo "No standalone seedrng utility available" >&2; exit 1; fi
+    ;;
+  loopback) ip link set lo up ;;
+  interface) ip link set "$2" up ;;
+  network-ready)
+    # DHCP must remain supervised; this oneshot does not launch a DHCP client.
+    i=0
+    until ip -4 addr show dev "$2" scope global | grep -q 'inet ' && ip -4 route show default dev "$2" | grep -q '^default'; do
+      i=$((i + 1)); [ "$i" -lt 99 ] || { echo "No IPv4 lease/default route on $2" >&2; exit 1; }
+      readiness_sleep "$i"
+    done
+    ;;
+  udev-coldplug)
+    i=0
+    # eudev does not universally implement --ping; starting an already-started
+    # execution queue is harmless and tests the control socket.
+    until udevadm control --start-exec-queue --timeout=1; do
+      i=$((i + 1)); [ "$i" -lt 79 ] || exit 1
+      readiness_sleep "$i"
+    done
+    udevadm trigger --type=subsystems --action=add
+    udevadm trigger --type=devices --action=add
+    udevadm settle --timeout=30
+    ;;
+  dbus-prepare)
+    mkdir -p /run/dbus
+    chown root:messagebus /run/dbus
+    chmod 0755 /run/dbus
+    # Keep D-Bus' traditional persistent machine ID. Never regenerate a valid ID.
+    dbus-uuidgen --ensure
+    ;;
+  dbus-ready)
+    i=0
+    until dbus-send --system --print-reply --reply-timeout=1000 \
+      --dest=org.freedesktop.DBus /org/freedesktop/DBus \
+      org.freedesktop.DBus.ListNames >/dev/null 2>&1; do
+      i=$((i + 1)); [ "$i" -lt 79 ] || exit 1; readiness_sleep "$i"
+    done
+    ;;
+  elogind-ready)
+    i=0
+    # Query the bus itself, never activate login1. Require that its owner
+    # is the main process supervised by yaid rather than a second daemon.
+    while :; do
+      owner=$(dbus-send --system --print-reply --reply-timeout=1000 \
+        --dest=org.freedesktop.DBus /org/freedesktop/DBus \
+        org.freedesktop.DBus.GetConnectionUnixProcessID string:org.freedesktop.login1 2>/dev/null | awk '$1 == "uint32" {print $2}')
+      managed=$(yaau status elogind.service 2>/dev/null | sed -n 's/^elogind\.service Active pid=\([0-9][0-9]*\)$/\1/p')
+      [ -n "$owner" ] && [ "$owner" = "$managed" ] && break
+      i=$((i + 1)); [ "$i" -lt 79 ] || { echo "login1 owner does not match supervised elogind" >&2; exit 1; }
+      readiness_sleep "$i"
+    done
+    ;;
+  ssh-keygen) ssh-keygen -A; /usr/sbin/sshd -t ;;
+  *) echo "Unknown boot task" >&2; exit 2 ;;
+esac

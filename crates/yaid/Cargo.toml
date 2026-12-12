@@ -1,0 +1,32 @@
+[package]
+name = "yaid"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+yaid-common = { path = "../common" }
+
+[features]
+default = ["cgroups", "log-history", "emergency-shell"]
+cgroups = []
+log-history = []
+emergency-shell = []
+# A test instrument, not an optional product feature.
+boot-probe = ["yaid-common/boot-probe"]
+panic-probe = []
+test-fixture = ["yaid-common/boot-probe"]
+
+[[bin]]
+name = "yaid"
+path = "src/main.rs"
+test = false
+bench = false
+
+[[bin]]
+name = "yaid-fixture"
+path = "src/bin/fixture.rs"
+required-features = ["test-fixture"]
+test = false
+bench = false

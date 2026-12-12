@@ -1,0 +1,12 @@
+[service]
+type = oneshot
+exec = /usr/share/yaid/alpine/helpers/boot-task
+arg = elogind-ready
+output = null
+stderr = log
+
+[dependencies]
+requires = elogind.service
+
+[timeouts]
+start = 40s

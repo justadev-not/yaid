@@ -1,0 +1,26 @@
+[service]
+type = simple
+exec = /bin/busybox
+arg = udhcpc
+arg = -f
+arg = -i
+arg = @IFACE@
+arg = -s
+arg = /usr/share/udhcpc/default.script
+arg = -R
+output = null
+stderr = log
+
+[dependencies]
+requires = loopback.service
+requires = interface.service
+
+[restart]
+policy = always
+delay = 1s
+limit = 16
+interval = 60s
+
+[timeouts]
+start = 30s
+stop = 10s

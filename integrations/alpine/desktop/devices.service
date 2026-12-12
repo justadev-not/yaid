@@ -1,0 +1,13 @@
+[service]
+type = oneshot
+exec = /usr/share/yaid/alpine/helpers/boot-task
+arg = udev-coldplug
+output = null
+stderr = log
+
+[dependencies]
+requires = udev.service
+after = modules.service
+
+[timeouts]
+start = 60s

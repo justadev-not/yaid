@@ -1,0 +1,16 @@
+[package]
+name = "yaau"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+yaid-common = { path = "../common" }
+yaid = { path = "../yaid", default-features = false }
+
+[[bin]]
+name = "yaau"
+path = "src/main.rs"
+test = false
+bench = false

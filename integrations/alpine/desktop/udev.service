@@ -1,0 +1,11 @@
+[service]
+type = simple
+exec = @UDEVD@
+output = null
+stderr = log
+
+[dependencies]
+after = modules.service
+
+[restart]
+policy = on-failure
