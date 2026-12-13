@@ -13,9 +13,14 @@ jobs:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
           persist-credentials: false
-      - run: rustup toolchain install 1.100.1 --profile minimal --component rustfmt
+      - run: rustup toolchain install 1.100.1 --profile minimal --component rustfmt --component clippy
       - run: rustup override set 1.100.1
       - run: cargo fmt --all -- --check
+      - run: cargo clippy --offline --locked --workspace -- -D warnings
+      - run: |
+          for features in '' cgroups log-history emergency-shell cgroups,log-history cgroups,emergency-shell log-history,emergency-shell cgroups,log-history,emergency-shell; do
+            cargo clippy --offline --locked -p yaid --no-default-features --features "$features" -- -D warnings
+          done
       - run: scripts/host-test.sh
       - run: python3 scripts/test-tools.py
   build:
@@ -23,7 +28,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [x86_64-unknown-linux-gnu, x86_64-unknown-linux-musl, aarch64-unknown-linux-gnu, riscv64gc-unknown-linux-gnu]
+        target: [x86_64-unknown-linux-gnu, x86_64-unknown-linux-musl, aarch64-unknown-linux-gnu, aarch64-unknown-linux-musl, riscv64gc-unknown-linux-gnu, riscv64gc-unknown-linux-musl]
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
@@ -31,6 +36,17 @@ jobs:
       - run: rustup toolchain install 1.100.1 --profile minimal --target ${{ matrix.target }}
       - run: rustup override set 1.100.1
       - run: scripts/build-release.sh ${{ matrix.target }} ../yaid-builds
+      - if: startsWith(matrix.target, 'aarch64-') || startsWith(matrix.target, 'riscv64gc-')
+        run: sudo apt-get update && sudo apt-get install -y qemu-user
+      - if: startsWith(matrix.target, 'aarch64-')
+        run: |
+          bin=../yaid-builds/${{ matrix.target }}/yaau
+          for cpu in cortex-a57 max; do
+            env -i PATH="$PATH" qemu-aarch64 -cpu "$cpu" "$bin" --version
+            qemu-aarch64 -cpu "$cpu" "$bin" --help
+          done
+      - if: startsWith(matrix.target, 'riscv64gc-')
+        run: qemu-riscv64 ../yaid-builds/${{ matrix.target }}/yaau --version
   vm:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
@@ -43,3 +59,25 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y qemu-system-x86 build-essential bc flex bison libelf-dev libssl-dev e2fsprogs xz-utils
       - run: scripts/build-release.sh x86_64-unknown-linux-gnu ../yaid-builds
       - run: python3 scripts/test-release.py --kernel-version 5.15.223 --accel tcg --require-all --case happy --case core --case cgroups --case shutdown --case persistent
+  cross-vm:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: aarch64
+            target: aarch64-unknown-linux-gnu
+            packages: qemu-system-arm gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu
+          - arch: riscv64
+            target: riscv64gc-unknown-linux-gnu
+            packages: qemu-system-misc gcc-riscv64-linux-gnu binutils-riscv64-linux-gnu
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install 1.100.1 --profile minimal --target ${{ matrix.target }}
+      - run: rustup override set 1.100.1
+      - run: sudo apt-get update && sudo apt-get install -y ${{ matrix.packages }} build-essential bc flex bison libelf-dev libssl-dev e2fsprogs xz-utils
+      - run: scripts/build-release.sh ${{ matrix.target }} ../yaid-builds
+      - run: python3 scripts/test-release.py --arch ${{ matrix.arch }} --kernel-version 5.15.223 --accel tcg --require-all --case empty --case happy --case core --case shutdown
