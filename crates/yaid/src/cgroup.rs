@@ -348,8 +348,7 @@ fn terminate_tree(
     }
 }
 /// Return the next child directory, ignoring pseudo-files. No pathname escape.
-fn next_child(dir: &Fd) -> Result<Option<[u8; 256]>> {
-    let mut budget = crate::limits::DIRECTORY_ENTRIES;
+fn next_child(dir: &Fd, budget: &mut usize) -> Result<Option<[u8; 256]>> {
     syscall::rewind(dir)?;
     let mut bytes = [0u8; 4096];
     loop {
@@ -361,7 +360,7 @@ fn next_child(dir: &Fd) -> Result<Option<[u8; 256]>> {
             return Ok(None);
         }
         for entry in yaid_common::kernel_records::directory_entries(&bytes[..n]) {
-            budget = budget.checked_sub(1).ok_or(Errno(7))?;
+            *budget = budget.checked_sub(1).ok_or(Errno(7))?;
             let entry = entry?;
             let name = entry.name;
             if entry.kind != yaid_common::kernel_records::DT_DIR
@@ -384,13 +383,21 @@ fn next_child(dir: &Fd) -> Result<Option<[u8; 256]>> {
 // This avoids a descriptor and a stack frame per nesting level. A pass that
 // prunes any leaves may yield and resume from the root next time.
 fn prune_empty(root: &Fd) -> Result<bool> {
+    prune_with_budget(root, crate::limits::CGROUP_SCAN_BUDGET)
+}
+
+fn prune_with_budget(root: &Fd, mut budget: usize) -> Result<bool> {
     let mut path = [0u8; crate::limits::PATH_BYTES];
     let mut len = 0;
     let mut current: Option<Fd> = None;
     let mut progress = false;
-    for _ in 0..crate::limits::CGROUP_SCAN_BUDGET {
+    while budget > 0 {
         let dir = current.as_ref().unwrap_or(root);
-        match next_child(dir)? {
+        let child = match next_child(dir, &mut budget) {
+            Err(Errno(7)) if budget == 0 => break,
+            other => other?,
+        };
+        match child {
             Some(name) => {
                 let name = CStr::from_bytes_until_nul(&name).map_err(|_| Errno::EINVAL)?;
                 let child = match syscall::open_beneath(dir, name, true) {
@@ -486,6 +493,25 @@ mod tests {
         let result = prune_empty(&root);
         let _ = fs::remove_dir_all(&base);
         assert_eq!(result, Ok(true));
+    }
+    #[test]
+    fn pruning_shares_budget_across_directories() {
+        extern crate std;
+        use std::{ffi::CString, fs, os::unix::ffi::OsStrExt};
+        let base = std::env::temp_dir().join(std::format!("yaid-budget-{}", syscall::getpid()));
+        fs::create_dir(&base).unwrap();
+        for i in 0..20 {
+            fs::create_dir(base.join(std::format!("child-{i}"))).unwrap();
+        }
+        let name = CString::new(base.as_os_str().as_bytes()).unwrap();
+        let root = syscall::open(&name, O_RDONLY | O_DIRECTORY | O_CLOEXEC).unwrap();
+        let first = prune_with_budget(&root, 12);
+        let remaining = fs::read_dir(&base).unwrap().count();
+        let final_result = prune_empty(&root);
+        fs::remove_dir_all(&base).unwrap();
+        assert_eq!(first, Ok(false));
+        assert!(remaining > 0 && remaining < 20);
+        assert_eq!(final_result, Ok(true));
     }
     #[test]
     fn populated_requires_explicit_value() {
