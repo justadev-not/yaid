@@ -200,36 +200,6 @@ pub fn fsync(fd: &Fd) -> Result<()> {
     decode(unsafe { call(nr::FSYNC, [fd.raw() as usize, 0, 0, 0, 0, 0]) }).map(|_| ())
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn relative_replacement_follows_open_directory() {
-        extern crate std;
-        use std::{ffi::CString, fs, os::unix::ffi::OsStrExt};
-        let base = std::env::temp_dir().join(std::format!("yaid-relative-{}", getpid()));
-        fs::create_dir(&base).unwrap();
-        let original = base.join("original");
-        let moved = base.join("moved");
-        fs::create_dir(&original).unwrap();
-        let path = CString::new(original.as_os_str().as_bytes()).unwrap();
-        let dir = open(&path, O_RDONLY | O_DIRECTORY | O_CLOEXEC).unwrap();
-        fs::rename(&original, &moved).unwrap();
-        fs::create_dir(&original).unwrap();
-        let fd = create_file_at(&dir, c"temp").unwrap();
-        write_all(fd.raw(), b"data").unwrap();
-        rename_at(&dir, c"temp", c"file", false).unwrap();
-        assert_eq!(fs::read(moved.join("file")).unwrap(), b"data");
-        assert!(!original.join("file").exists());
-        assert_eq!(create_file_at(&dir, c"file").unwrap_err(), Errno::EEXIST);
-        let fd2 = create_file_at(&dir, c"temp").unwrap();
-        assert_eq!(rename_at(&dir, c"temp", c"file", false), Err(Errno::EEXIST));
-        drop(fd2);
-        drop(fd);
-        fs::remove_dir_all(&base).unwrap();
-    }
-}
-
 pub fn open(path: &CStr, flags: usize) -> Result<Fd> {
     open_at_raw(AT_FDCWD, path, flags)
 }
@@ -462,4 +432,34 @@ pub fn open_beneath(dir: &Fd, path: &CStr, same_mount: bool) -> Result<Fd> {
             ],
         )
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn relative_replacement_follows_open_directory() {
+        extern crate std;
+        use std::{ffi::CString, fs, os::unix::ffi::OsStrExt};
+        let base = std::env::temp_dir().join(std::format!("yaid-relative-{}", getpid()));
+        fs::create_dir(&base).unwrap();
+        let original = base.join("original");
+        let moved = base.join("moved");
+        fs::create_dir(&original).unwrap();
+        let path = CString::new(original.as_os_str().as_bytes()).unwrap();
+        let dir = open(&path, O_RDONLY | O_DIRECTORY | O_CLOEXEC).unwrap();
+        fs::rename(&original, &moved).unwrap();
+        fs::create_dir(&original).unwrap();
+        let fd = create_file_at(&dir, c"temp").unwrap();
+        write_all(fd.raw(), b"data").unwrap();
+        rename_at(&dir, c"temp", c"file", false).unwrap();
+        assert_eq!(fs::read(moved.join("file")).unwrap(), b"data");
+        assert!(!original.join("file").exists());
+        assert_eq!(create_file_at(&dir, c"file").unwrap_err(), Errno::EEXIST);
+        let fd2 = create_file_at(&dir, c"temp").unwrap();
+        assert_eq!(rename_at(&dir, c"temp", c"file", false), Err(Errno::EEXIST));
+        drop(fd2);
+        drop(fd);
+        fs::remove_dir_all(&base).unwrap();
+    }
 }

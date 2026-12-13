@@ -297,8 +297,8 @@ pub fn recv_notify(fd: &Fd, bytes: &mut [u8]) -> Result<(usize, i32, u32)> {
                 .map_err(|_| Errno::EINVAL)?,
         );
         if level == SOL_SOCKET && kind == SCM_RIGHTS {
-            for chunk in raw[offset + 16..offset + length].chunks_exact(4) {
-                let received = i32::from_ne_bytes(chunk.try_into().map_err(|_| Errno::EINVAL)?);
+            for chunk in raw[offset + 16..offset + length].as_chunks::<4>().0 {
+                let received = i32::from_ne_bytes(*chunk);
                 if received >= 0 {
                     drop(Fd(received));
                 }
