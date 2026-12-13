@@ -212,9 +212,10 @@ rate-limit history; abnormal exits remain limited.
 ## Limits and boot output
 
 See `limits.rs` for all configurable compile-time capacities. The current
-registry has one main-process slot per service. The process limit is an
-additional concurrent-start cap, not a separate 1024-entry descendant table;
-untracked child reaping does not consume any slot. A config file is limited to
+registry has one process slot per service, shared by its main process and stop
+hook. `START_PROCESS_LIMIT` caps new starts and defaults to the service count;
+`CGROUP_TASK_BUDGET` separately bounds graceful descendant termination scans
+(1024 tasks). Untracked child reaping does not consume any slot. A config file is limited to
 64 KiB, total stored strings to 512 KiB, and values to less than 4096 bytes.
 The combined serialized configuration (filenames, lengths and file contents)
 is limited to 2 MiB for both boot and reload.

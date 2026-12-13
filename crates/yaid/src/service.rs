@@ -78,6 +78,9 @@ enum Reason {
     None,
     RestartLimit,
     Registration,
+    Spawn,
+    #[cfg(feature = "cgroups")]
+    CgroupCreation,
     Exec,
     ExecReport,
     ReadinessEof,
@@ -103,6 +106,9 @@ impl Reason {
             Self::None => "",
             Self::RestartLimit => "restart rate limit",
             Self::Registration => "process registration failed",
+            Self::Spawn => "process creation failed",
+            #[cfg(feature = "cgroups")]
+            Self::CgroupCreation => "cgroup creation failed",
             Self::Exec => "child setup or exec failed",
             Self::ExecReport => "exec reporting failed",
             Self::ReadinessEof => "readiness pipe closed before newline",

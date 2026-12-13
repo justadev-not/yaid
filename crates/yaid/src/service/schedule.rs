@@ -227,7 +227,7 @@ impl Manager<'_> {
                         }
                     }
                     Outcome::Success => {
-                        if processes >= limits::PROCESSES
+                        if processes >= limits::START_PROCESS_LIMIT
                             && self.config.services[id].kind != Kind::Target
                         {
                             self.slots[id].reason = Reason::ProcessCapacity;

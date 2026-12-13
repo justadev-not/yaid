@@ -18,7 +18,10 @@ const _: () = {
 
 pub const SERVICES: usize = 256;
 pub const DIRECTORY_ENTRIES: usize = 4096;
-pub const PROCESSES: usize = 1024;
+// One owned main process or stop hook per service slot.
+pub const START_PROCESS_LIMIT: usize = SERVICES;
+// Separate bound on tasks visited during graceful cgroup termination.
+pub const CGROUP_TASK_BUDGET: usize = 1024;
 pub const DEPENDENCIES: usize = 32;
 pub const ARGUMENTS: usize = 64;
 pub const ENVIRONMENT: usize = 64;
@@ -36,7 +39,8 @@ pub const COLOR: bool = true;
 pub const ANIMATION: bool = true;
 const _: () = {
     assert!(SERVICES > 0 && SERVICES <= u16::MAX as usize && DIRECTORY_ENTRIES >= SERVICES);
-    assert!(PROCESSES > 0 && DEPENDENCIES > 0 && ARGUMENTS > 0 && ENVIRONMENT > 0);
+    assert!(START_PROCESS_LIMIT > 0 && START_PROCESS_LIMIT <= SERVICES);
+    assert!(CGROUP_TASK_BUDGET > 0 && DEPENDENCIES > 0 && ARGUMENTS > 0 && ENVIRONMENT > 0);
     assert!(STRINGS <= u32::MAX as usize && CONFIG_BYTES > 0 && CONFIG_BYTES <= u32::MAX as usize);
     assert!(NAME_BYTES > 0 && NAME_BYTES + 22 <= 256 && NAME_BYTES < PATH_BYTES);
     assert!(CONFIG_SNAPSHOT_BYTES >= CONFIG_BYTES + NAME_BYTES + 8);

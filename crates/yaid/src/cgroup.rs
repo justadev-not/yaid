@@ -217,7 +217,7 @@ impl Group {
             O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW,
         )?;
         let mut entries = crate::limits::CGROUP_SCAN_BUDGET;
-        let mut tasks = crate::limits::PROCESSES;
+        let mut tasks = crate::limits::CGROUP_TASK_BUDGET;
         terminate_tree(&mount, &self.dir, skip, signal, 0, &mut entries, &mut tasks)
     }
     pub fn contains(&self, pid: i32) -> Result<bool> {

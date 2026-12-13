@@ -62,6 +62,7 @@ impl Manager<'_> {
                     }
                     Err(e) => {
                         log.error(format_args!("{}: stop group: {e}", self.config.name(id)));
+                        slot.reason = Reason::CgroupCreation;
                         slot.state = State::Failed;
                         slot.desired = false;
                         slot.manual_restart = false;
@@ -97,6 +98,7 @@ impl Manager<'_> {
                 }
                 Err(e) => {
                     log.error(format_args!("{}: stop command: {e}", self.config.name(id)));
+                    slot.reason = Reason::StopExec;
                     slot.state = State::Failed;
                     slot.desired = false;
                     slot.manual_restart = false;

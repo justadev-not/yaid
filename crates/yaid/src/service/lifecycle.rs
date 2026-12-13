@@ -162,6 +162,7 @@ impl Manager<'_> {
                     slot.watch_failed = false;
                 }
                 Err(e) => {
+                    slot.reason = Reason::CgroupCreation;
                     log.error(format_args!(
                         "{}: cgroup creation: {e}",
                         self.config.name(id)
@@ -197,6 +198,7 @@ impl Manager<'_> {
                 }
             }
             Err(e) => {
+                self.slots[id].reason = Reason::Spawn;
                 if s.after_boot && !self.console_in_use() {
                     log.quiet_console(false);
                 }
