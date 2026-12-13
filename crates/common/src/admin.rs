@@ -28,9 +28,20 @@ fn remaining(deadline: u64) -> Result<i32> {
 }
 
 pub fn request(op: u16, name: &[u8]) -> Result<bool> {
-    let paged = matches!(op, p::LIST | p::LOGS);
-    let mut cursor = 0u32;
     let deadline = syscall::monotonic_ms()?.saturating_add(10_000);
+    request_until(op, name, deadline, |bytes| syscall::write_all(1, bytes))
+}
+
+/// One deadline covers the complete request and all pages. The callback receives
+/// only successful response data; mutation requests are never resubmitted.
+fn request_until(
+    op: u16,
+    name: &[u8],
+    deadline: u64,
+    mut output: impl FnMut(&[u8]) -> Result<()>,
+) -> Result<bool> {
+    let paged = matches!(op, p::LIST | p::LOGS | p::LIST_JSON);
+    let mut cursor = 0u32;
     // Bound a listing even while records are being appended or reloaded.
     for _ in 0..1024 {
         if syscall::monotonic_ms()? >= deadline {
@@ -91,14 +102,83 @@ pub fn request(op: u16, name: &[u8]) -> Result<bool> {
             syscall::write_all(2, b"\n")?;
             return Ok(false);
         }
-        syscall::write_all(1, &body[p::REPLY_HEADER..])?;
-        if next == p::END {
-            return Ok(true);
-        }
-        if !paged || next <= cursor {
+        if next != p::END && (!paged || next <= cursor) {
             return Err(Errno::EIO);
+        }
+        if op == p::LIST_JSON && cursor == 0 {
+            output(b"[")?;
+        }
+        output(&body[p::REPLY_HEADER..])?;
+        if next == p::END {
+            if op == p::LIST_JSON {
+                output(b"]\n")?;
+            }
+            return Ok(true);
         }
         cursor = next;
     }
     Err(Errno::E2BIG)
+}
+
+/// Observe the desired state after accepting exactly one start/stop request.
+/// This is a state wait, not a transaction ID: another client can change it.
+pub fn request_wait(op: u16, name: &[u8], timeout_ms: u32) -> Result<bool> {
+    if !matches!(op, p::START | p::STOP) || !(1..=300_000).contains(&timeout_ms) {
+        return Err(Errno::EINVAL);
+    }
+    let deadline = syscall::monotonic_ms()?.saturating_add(u64::from(timeout_ms));
+    if !request_until(op, name, deadline, |bytes| syscall::write_all(1, bytes))? {
+        return Ok(false);
+    }
+    loop {
+        remaining(deadline)?;
+        let mut state = [0; 8];
+        let mut len = 0;
+        if !request_until(p::SERVICE_STATE, name, deadline, |bytes| {
+            if bytes.len() > state.len() - len {
+                return Err(Errno::EIO);
+            }
+            state[len..len + bytes.len()].copy_from_slice(bytes);
+            len += bytes.len();
+            Ok(())
+        })? {
+            return Ok(false);
+        }
+        match wait_outcome(op, &state[..len])? {
+            Some(true) => {
+                syscall::write_all(1, b"Desired state reached\n")?;
+                return Ok(true);
+            }
+            Some(false) => {
+                syscall::write_all(2, b"Service did not reach desired state\n")?;
+                return Ok(false);
+            }
+            None => syscall::sleep_ms(remaining(deadline)?.min(100) as u32),
+        }
+    }
+}
+
+fn wait_outcome(op: u16, state: &[u8]) -> Result<Option<bool>> {
+    match (op, state) {
+        (p::START, b"Active") | (p::STOP, b"Inactive") => Ok(Some(true)),
+        (_, b"Failed") | (p::START, b"Inactive") => Ok(Some(false)),
+        (_, b"Pending") | (p::STOP, b"Active") => Ok(None),
+        _ => Err(Errno::EIO),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn observed_wait_states() {
+        assert_eq!(wait_outcome(p::START, b"Active"), Ok(Some(true)));
+        assert_eq!(wait_outcome(p::STOP, b"Inactive"), Ok(Some(true)));
+        assert_eq!(wait_outcome(p::START, b"Inactive"), Ok(Some(false)));
+        assert_eq!(wait_outcome(p::START, b"Failed"), Ok(Some(false)));
+        assert_eq!(wait_outcome(p::STOP, b"Active"), Ok(None));
+        assert_eq!(wait_outcome(p::STOP, b"Pending"), Ok(None));
+        assert_eq!(wait_outcome(p::STOP, b"garbage"), Err(Errno::EIO));
+    }
 }

@@ -24,12 +24,22 @@ Rust structs on the wire, all integers little-endian. No trailing bytes.
 | 8 | Reboot | empty or ASCII force | Yes |
 | 9 | Poweroff | same | Yes |
 | 10 | Halt | same | Yes |
+| 11 | JSON list | u32 cursor, initially 0 | No |
+| 12 | JSON status | UTF-8 service identifier, no NUL | No |
+| 13 | Observed state | same | No |
 
 Reply opcode 0x8000. Payload: u32 result (0 success, 1 error), u32 next
-cursor (0xffffffff means end), followed by bounded human-readable text.
+cursor (0xffffffff means end), followed by bounded response data (error
+responses always contain human-readable text). For opcode 11, successful
+pages contain comma-separated JSON objects, with a leading comma on pages
+whose cursor is nonzero. The client adds array brackets. Opcode 12 returns
+one JSON object followed by a newline. Opcode 13 returns exactly `Active`,
+`Inactive`, `Failed` or `Pending`; `Inactive` requires no owned process or
+cgroup. Existing opcodes and reply formats are unchanged.
 Request the next page using a new connection. Pages can change between
 requests; there is no snapshot or streaming subscription. Status text is
-not a frozen machine-readable schema. Successful state changes may be
+not a frozen machine-readable schema; use the JSON operations instead.
+Successful state changes may be
 queued and complete later. Reload is asynchronous: Accepted
 means the snapshot worker was launched, not committed. Query logs for
 completion. A connection failure does not imply rollback.
@@ -50,8 +60,9 @@ If a connection is lost, check status/logs before retrying a mutation.
 `yaau check` is entirely offline and adds no wire operation. Pagination is
 still live, not a consistent snapshot; older log records can be evicted.
 
-The client bounds the entire request/page sequence to ten seconds (not
-automatic retries of mutations). Blocking output to the calling terminal
+The client bounds the ordinary request/page sequence to ten seconds (not
+automatic retries of mutations). Optional start/stop waits share their
+explicit timeout with the original request and subsequent state queries. Blocking output to the calling terminal
 can still extend the client process lifetime. At shutdown the listener stops
 accepting work, undecoded requests are discarded and encoded replies get
 at most 250 ms before remaining-process termination. Log history marks

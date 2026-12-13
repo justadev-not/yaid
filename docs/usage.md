@@ -3,10 +3,10 @@
 ## yaau
 
 ```
-yaau list
-yaau status SERVICE
-yaau start SERVICE
-yaau stop SERVICE
+yaau list [--json]
+yaau status SERVICE [--json]
+yaau start SERVICE [--wait MS]
+yaau stop SERVICE [--wait MS]
 yaau restart SERVICE
 yaau reload
 yaau logs
@@ -30,6 +30,18 @@ Do not pass a connected administrative socket to an untrusted process.
 Accepted means queued or initiated, not finished. Query status for start,
 stop and restart; check the logs for reload completion. A lost reply does
 not roll back an operation. Check state before retrying.
+
+`--json` emits a service object for status and an array of service objects
+for list. Fields include `name`, `state`, `pid` (null when absent), `reason`,
+`starts_in_history`, and `last_exit` (null or an object with `code` and `status`).
+The paged listing is live, not a snapshot; discard output on nonzero exit.
+
+`start` and `stop` accept `--wait MS` (1 to 300000 milliseconds). The client
+submits the mutation once, then polls read-only state until Active or fully
+Inactive respectively, a terminal failure, or the shared monotonic deadline.
+This observes service state, not a unique job ID; other clients can change the
+state. Timing out does not cancel the accepted operation. Restart and reload
+remain asynchronous. Blocking terminal output may extend the client lifetime.
 
 Service states:
 

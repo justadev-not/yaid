@@ -68,6 +68,43 @@ impl Manager<'_> {
             );
         }
     }
+    /// Names are validated ASCII identifiers, and reasons are fixed literals.
+    pub fn json_status(&self, id: usize, out: &mut impl core::fmt::Write) {
+        let slot = &self.slots[id];
+        let _ = write!(
+            out,
+            "{{\"name\":\"{}\",\"state\":\"{:?}\",\"pid\":",
+            self.config.name(id),
+            slot.state
+        );
+        if let Some(process) = &slot.process {
+            let _ = write!(out, "{}", process.pid);
+        } else {
+            let _ = out.write_str("null");
+        }
+        let _ = write!(
+            out,
+            ",\"reason\":\"{}\",\"starts_in_history\":{},\"last_exit\":",
+            slot.reason.text(),
+            slot.start_count
+        );
+        if let Some((code, status)) = slot.last_exit {
+            let _ = write!(out, "{{\"code\":{code},\"status\":{status}}}");
+        } else {
+            let _ = out.write_str("null");
+        }
+        let _ = out.write_str("}");
+    }
+    /// A stop is complete only after owned processes and cgroups are gone.
+    pub fn observed_state(&self, id: usize) -> &'static [u8] {
+        let slot = &self.slots[id];
+        match slot.state {
+            State::Active => b"Active",
+            State::Failed => b"Failed",
+            State::Inactive if !self.live(id) => b"Inactive",
+            _ => b"Pending",
+        }
+    }
     pub fn find(&self, name: &str) -> Option<usize> {
         self.config.find(name).or_else(|| {
             // A bare name is only a shorthand for .service, never ambiguous.

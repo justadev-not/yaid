@@ -14,6 +14,15 @@ pub const LOGS: u16 = 7;
 pub const REBOOT: u16 = 8;
 pub const POWEROFF: u16 = 9;
 pub const HALT: u16 = 10;
+pub const LIST_JSON: u16 = 11;
+pub const STATUS_JSON: u16 = 12;
+pub const SERVICE_STATE: u16 = 13;
+pub const fn read_only(op: u16) -> bool {
+    matches!(
+        op,
+        LIST | STATUS | LOGS | LIST_JSON | STATUS_JSON | SERVICE_STATE
+    )
+}
 pub const REPLY: u16 = 0x8000;
 pub const END: u32 = u32::MAX;
 pub fn encode(out: &mut [u8], op: u16, body: &[u8]) -> Option<usize> {

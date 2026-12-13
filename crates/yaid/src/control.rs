@@ -1,7 +1,7 @@
 //! Bounded, one-packet control requests. Socket credentials are checked before
 //! any mutation. An epoll token is a wake-up hint, never a descriptor index.
 use crate::{limits, logging::Logger, service::Manager, shutdown::Request};
-use core::str;
+use core::{fmt::Write, str};
 use yaid_common::{
     abi::*,
     fixed::TextBuffer,
@@ -257,15 +257,14 @@ fn dispatch(
     let Some((op, body)) = p::decode(packet) else {
         return error(out, "invalid protocol packet");
     };
-    if !matches!(op, p::LIST | p::STATUS | p::LOGS) && uid != 0 {
+    if !p::read_only(op) && uid != 0 {
         return error(out, "permission denied");
     }
-    if (power.is_some() || manager.shutting_down()) && !matches!(op, p::LIST | p::STATUS | p::LOGS)
-    {
+    if (power.is_some() || manager.shutting_down()) && !p::read_only(op) {
         return error(out, "shutdown in progress");
     }
     match op {
-        p::LIST => {
+        p::LIST | p::LIST_JSON => {
             let Some(cursor) = p::cursor(body) else {
                 return error(out, "invalid cursor");
             };
@@ -275,8 +274,18 @@ fn dispatch(
             }
             let mut n = 0;
             while i < manager.count() {
-                let mut row = TextBuffer::<256>::new();
-                manager.status(i, &mut row);
+                let mut row = TextBuffer::<512>::new();
+                if op == p::LIST_JSON {
+                    if i != 0 {
+                        let _ = row.write_str(",");
+                    }
+                    manager.json_status(i, &mut row);
+                } else {
+                    manager.status(i, &mut row);
+                }
+                if row.truncated() {
+                    return error(out, "status exceeds buffer");
+                }
                 let b = row.as_bytes();
                 if n + b.len() > out.len() {
                     break;
@@ -305,7 +314,7 @@ fn dispatch(
             let (next, n) = log.history(cursor, out, uid == 0);
             (0, next, n)
         }
-        p::STATUS | p::START | p::STOP | p::RESTART => {
+        p::STATUS | p::STATUS_JSON | p::SERVICE_STATE | p::START | p::STOP | p::RESTART => {
             let Ok(name) = str::from_utf8(body) else {
                 return error(out, "invalid service name");
             };
@@ -315,9 +324,19 @@ fn dispatch(
             let Some(id) = manager.find(name) else {
                 return error(out, "service not found");
             };
-            if op == p::STATUS {
+            if op == p::SERVICE_STATE {
+                let state = manager.observed_state(id);
+                out[..state.len()].copy_from_slice(state);
+                return (0, p::END, state.len());
+            }
+            if matches!(op, p::STATUS | p::STATUS_JSON) {
                 let mut row = TextBuffer::<1024>::new();
-                manager.detail(id, now, &mut row);
+                if op == p::STATUS_JSON {
+                    manager.json_status(id, &mut row);
+                    let _ = row.write_str("\n");
+                } else {
+                    manager.detail(id, now, &mut row);
+                }
                 if row.truncated() {
                     return error(out, "status exceeds buffer");
                 }

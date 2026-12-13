@@ -568,6 +568,10 @@ mod tests {
             assert!(text.contains("Starts in rate history: 0"));
             assert!(text.contains("Deadline remaining:"));
             assert!(!out.truncated());
+            let mut json = yaid_common::fixed::TextBuffer::<512>::new();
+            manager.json_status(0, &mut json);
+            assert_eq!(json.as_bytes(), b"{\"name\":\"default.target\",\"state\":\"Queued\",\"pid\":null,\"reason\":\"\",\"starts_in_history\":0,\"last_exit\":null}");
+            assert_eq!(manager.observed_state(0), b"Pending");
         }
     }
     #[test]
