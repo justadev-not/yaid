@@ -57,7 +57,6 @@ package() {
     for file in docs/screenshots/*.png; do
         install -Dm644 "$file" "$pkgdir/usr/share/doc/yaid/screenshots/${file##*/}"
     done
-    install -Dm644 SECURITY.md "$pkgdir/usr/share/doc/yaid/SECURITY.md"
     install -Dm644 LICENSE "$pkgdir/usr/share/licenses/yaid/LICENSE"
 }
 # Run abuild checksum after placing the released source archive alongside this file.

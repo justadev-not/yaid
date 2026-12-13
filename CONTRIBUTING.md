@@ -19,5 +19,3 @@ python3 scripts/test-tools.py
 Changes to PID 1 also need a guest test. See [testing](docs/testing.md).
 For boot problems, include the architecture, kernel, compiler and relevant
 serial output. Remove secrets from logs and service files first.
-
-Report suspected vulnerabilities privately as described in [SECURITY.md](SECURITY.md).
