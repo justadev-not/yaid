@@ -6,11 +6,14 @@ use yaid_common::{admin, fixed::TextBuffer, protocol as p, runtime, syscall};
 yaid_common::freestanding_memory!();
 yaid_common::linux_entry_args!(main);
 const HELP: &[u8] = concat!("Yet Another Administration Utility\nVersion ", env!("CARGO_PKG_VERSION"), "\n\nUsage: yaau COMMAND [ARGUMENTS]\n\nServices:        list, status SERVICE, start SERVICE\n                 stop SERVICE, restart SERVICE\nAdministration:  reload, logs, check\nPower:           reboot, poweroff, halt [--force]\n\nRead-only: list, status, logs. Mutations require root.\nRequests are accepted asynchronously; check status or logs for completion.\nExit status: 0 success, 1 failure, 2 usage error.\n").as_bytes();
-static mut CHECK_CONFIG: yaid::config::Config = yaid::config::Config::new();
+static CHECK_CONFIG: yaid_common::storage::StaticStorage<yaid::config::Config> =
+    yaid_common::storage::StaticStorage::new(yaid::config::Config::new());
 fn check() -> bool {
     let log = yaid::logging::Logger::validation();
     // One CLI invocation, exclusive storage, no large stack temporary.
-    let config = unsafe { &mut *(&raw mut CHECK_CONFIG) };
+    let Some(config) = CHECK_CONFIG.try_claim() else {
+        return false;
+    };
     let result = syscall::memory_file().and_then(|fd| {
         yaid::config::snapshot(&fd)?;
         yaid::config::load_snapshot(config, &log, &fd)

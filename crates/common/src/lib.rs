@@ -5,6 +5,7 @@ pub mod abi;
 mod arch;
 pub mod fixed;
 pub mod kernel_records;
+pub mod storage;
 pub mod syscall;
 
 // The runtime supplies compiler-generated memory symbols only in deployed

@@ -10,15 +10,15 @@ use yaid::{
     logging::Logger,
     service::Manager,
 };
-use yaid_common::syscall;
+use yaid_common::{storage::StaticStorage, syscall};
 
 yaid_common::freestanding_memory!();
 yaid_common::linux_entry!(yaid_main);
 
 // Initialized in place, not via a large stack temporary. Only yaid_main
 // obtains a mutable reference, once, before the event loop begins.
-static mut CONFIG: Config = Config::new();
-static mut STAGING: Config = Config::new();
+static CONFIG: StaticStorage<Config> = StaticStorage::new(Config::new());
+static STAGING: StaticStorage<Config> = StaticStorage::new(Config::new());
 
 extern "C" fn yaid_main() -> ! {
     if syscall::getpid() != 1 {
@@ -49,8 +49,7 @@ extern "C" fn yaid_main() -> ! {
     if cfg!(feature = "panic-probe") {
         panic!("deliberate panic probe");
     }
-    // SAFETY: single-threaded, called only once, no other access to CONFIG.
-    let config = unsafe { &mut *(&raw mut CONFIG) };
+    let config = CONFIG.try_claim().expect("configuration already claimed");
     let loaded = if let Err(error) = config::load(config, &log) {
         log.error(format_args!("Loading configuration: {error}"));
         log.finish(false);
@@ -94,7 +93,8 @@ extern "C" fn yaid_main() -> ! {
     };
     log.info(format_args!("Resolving dependencies"));
     // SAFETY: one manager for the lifetime of this PID 1 process.
-    let manager = unsafe { Manager::boot(config, &mut *(&raw mut STAGING), root, &log) };
+    let staging = STAGING.try_claim().expect("staging already claimed");
+    let manager = unsafe { Manager::boot(config, staging, root, &log) };
     if let Err(error) = loop_.run(&log, manager) {
         log.error(format_args!("Event loop failed: {error}"));
     }

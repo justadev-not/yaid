@@ -229,22 +229,22 @@ impl Slot {
 }
 // Uninitialized static backing keeps large optional descriptor niches out
 // of the on-disk ELF data segment. Each slot is initialized once at boot.
-static mut SLOTS: core::mem::MaybeUninit<[Slot; limits::SERVICES]> =
-    core::mem::MaybeUninit::uninit();
-static mut STAGED_SLOTS: core::mem::MaybeUninit<[Slot; limits::SERVICES]> =
-    core::mem::MaybeUninit::uninit();
-/// # Safety
-/// Storage must be exclusive, aligned, and uninitialized for the returned lifetime.
-unsafe fn initialize_slots<'a>(
-    storage: *mut core::mem::MaybeUninit<[Slot; limits::SERVICES]>,
-) -> &'a mut [Slot; limits::SERVICES] {
-    let ptr = storage.cast::<Slot>();
+type SlotStorage =
+    yaid_common::storage::StaticStorage<core::mem::MaybeUninit<[Slot; limits::SERVICES]>>;
+static SLOTS: SlotStorage = SlotStorage::new(core::mem::MaybeUninit::uninit());
+static STAGED_SLOTS: SlotStorage = SlotStorage::new(core::mem::MaybeUninit::uninit());
+
+fn initialize_slots(storage: &'static SlotStorage) -> &'static mut [Slot; limits::SERVICES] {
+    let storage = storage.try_claim().expect("slot storage already claimed");
+    let ptr = storage.as_mut_ptr().cast::<Slot>();
     for i in 0..limits::SERVICES {
+        // SAFETY: the claim is exclusive and all elements are initialized in place.
         unsafe {
             ptr.add(i).write(Slot::EMPTY);
         }
     }
-    unsafe { &mut *storage.cast::<[Slot; limits::SERVICES]>() }
+    // SAFETY: every element has been initialized, and the storage is exclusive.
+    unsafe { storage.assume_init_mut() }
 }
 
 struct Reload {
@@ -278,16 +278,15 @@ pub struct Manager<'a> {
 impl<'a> Manager<'a> {
     /// # Safety
     /// Call once from PID 1's unique entry point. The caller must remain
-    /// single-threaded for the manager lifetime and keep both static slot arrays exclusive.
+    /// single-threaded for the manager lifetime.
     pub unsafe fn boot(
         config: &'a mut Config,
         staging: &'a mut Config,
         root: Option<usize>,
         log: &Logger,
     ) -> Self {
-        // SAFETY: caller ensures exclusive access for the entire daemon lifetime.
-        let slots = unsafe { initialize_slots(&raw mut SLOTS) };
-        let staging_slots = unsafe { initialize_slots(&raw mut STAGED_SLOTS) };
+        let slots = initialize_slots(&SLOTS);
+        let staging_slots = initialize_slots(&STAGED_SLOTS);
         let graph = root.map_or_else(Graph::empty, |id| Graph::build(config, id));
         #[cfg(feature = "cgroups")]
         let cgroups = crate::cgroup::initialize(log, config.cgroups);

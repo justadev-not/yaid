@@ -116,21 +116,12 @@ impl History {
     }
 }
 #[cfg(feature = "log-history")]
-static mut HISTORY: History = History::new();
-#[cfg(feature = "log-history")]
-static HISTORY_CLAIMED: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+static HISTORY: yaid_common::storage::StaticStorage<History> =
+    yaid_common::storage::StaticStorage::new(History::new());
 
 #[cfg(feature = "log-history")]
 fn claim_history() -> Option<core::cell::RefCell<&'static mut History>> {
-    use core::sync::atomic::Ordering;
-    if HISTORY_CLAIMED.swap(true, Ordering::AcqRel) {
-        return None;
-    }
-    // SAFETY: the atomic claim succeeds once for the lifetime of the process.
-    // All subsequent accesses go through this exclusive reference.
-    Some(core::cell::RefCell::new(unsafe {
-        &mut *(&raw mut HISTORY)
-    }))
+    HISTORY.try_claim().map(core::cell::RefCell::new)
 }
 pub struct Logger {
     #[cfg(feature = "log-history")]
