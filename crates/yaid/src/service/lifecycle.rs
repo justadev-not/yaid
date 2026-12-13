@@ -490,7 +490,7 @@ impl Manager<'_> {
                             let registration = syscall::epoll_add(
                                 epoll,
                                 &p.pidfd,
-                                self.slots[id].token(PID_EVENT),
+                                self.slots[id].token(EventSource::Pid).0,
                             );
                             self.slots[id].drop_process(epoll);
                             self.slots[id].process = Some(p);

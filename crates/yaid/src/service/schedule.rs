@@ -58,7 +58,8 @@ impl Manager<'_> {
                                 slot.cleanup_error = true;
                             }
                             if slot.group_event.is_none() && !slot.watch_failed {
-                                if let Ok(fd) = group.watch(epoll, slot.token(GROUP_EVENT)) {
+                                if let Ok(fd) = group.watch(epoll, slot.token(EventSource::Group).0)
+                                {
                                     slot.group_event = Some(fd);
                                 }
                             }

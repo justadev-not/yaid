@@ -37,13 +37,41 @@ enum Outcome {
 }
 // Source identifiers occupy the low byte. The handle is stable across reload,
 // and each launch gets a fresh 40-bit registration generation.
-const PID_EVENT: u64 = 16;
-const EXEC_EVENT: u64 = 17;
-const READY_EVENT: u64 = 18;
-const STDERR_EVENT: u64 = 19;
-#[cfg(feature = "cgroups")]
-const GROUP_EVENT: u64 = 20;
-const NO_HANDLE: usize = usize::MAX;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ServiceId(u16);
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Handle(u16);
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+enum EventSource {
+    Pid = 16,
+    Exec = 17,
+    Ready = 18,
+    Stderr = 19,
+    #[cfg(feature = "cgroups")]
+    Group = 20,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct EventToken(u64);
+impl EventToken {
+    fn new(generation: u64, handle: Handle, source: EventSource) -> Self {
+        Self(((generation & ((1u64 << 40) - 1)) << 24) | (u64::from(handle.0) << 8) | source as u64)
+    }
+    fn handle(self) -> Handle {
+        Handle((self.0 >> 8) as u16)
+    }
+    fn source(self) -> Option<EventSource> {
+        Some(match self.0 as u8 {
+            16 => EventSource::Pid,
+            17 => EventSource::Exec,
+            18 => EventSource::Ready,
+            19 => EventSource::Stderr,
+            #[cfg(feature = "cgroups")]
+            20 => EventSource::Group,
+            _ => return None,
+        })
+    }
+}
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Completion {
     None,
@@ -131,7 +159,7 @@ impl Reason {
     }
 }
 struct Slot {
-    handle: usize,
+    handle: Option<Handle>,
     generation: u64,
     dirty: bool,
     diagnostic_ready: bool,
@@ -189,11 +217,15 @@ impl Slot {
             process::close_registered(epoll, &mut p.diagnostic);
         }
     }
-    fn token(&self, source: u64) -> u64 {
-        ((self.generation & ((1u64 << 40) - 1)) << 24) | ((self.handle as u64) << 8) | source
+    fn token(&self, source: EventSource) -> EventToken {
+        EventToken::new(
+            self.generation,
+            self.handle.expect("unassigned service handle"),
+            source,
+        )
     }
     const EMPTY: Self = Self {
-        handle: NO_HANDLE,
+        handle: None,
         generation: 0,
         dirty: false,
         diagnostic_ready: false,
@@ -261,7 +293,7 @@ pub struct Manager<'a> {
     staging_slots: &'a mut [Slot; limits::SERVICES],
     slots: &'a mut [Slot; limits::SERVICES],
     graph: Graph,
-    handles: [usize; limits::SERVICES],
+    handles: [Option<ServiceId>; limits::SERVICES],
     diagnostic_cursor: usize,
     root: Option<usize>,
     shutdown: bool,
@@ -298,7 +330,7 @@ impl<'a> Manager<'a> {
             staging_slots,
             slots,
             graph,
-            handles: [NO_HANDLE; limits::SERVICES],
+            handles: [None; limits::SERVICES],
             diagnostic_cursor: 0,
             root,
             shutdown: false,
@@ -560,12 +592,14 @@ mod tests {
     #[test]
     fn registration_generation_changes_token() {
         let mut slot = Slot::EMPTY;
-        slot.handle = 17;
+        slot.handle = Some(Handle(17));
         slot.generation = 1;
-        let old = slot.token(PID_EVENT);
-        assert_ne!(old, slot.token(EXEC_EVENT));
+        let old = slot.token(EventSource::Pid);
+        assert_ne!(old, slot.token(EventSource::Exec));
         slot.generation += 1;
-        assert_ne!(old, slot.token(PID_EVENT));
-        assert_eq!((old >> 8) & 0xffff, 17);
+        assert_ne!(old, slot.token(EventSource::Pid));
+        assert_eq!(old.handle(), Handle(17));
+        assert_eq!(old.source(), Some(EventSource::Pid));
+        assert_eq!(EventToken(4).source(), None);
     }
 }
