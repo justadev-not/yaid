@@ -1,0 +1,45 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  host:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install 1.100.1 --profile minimal --component rustfmt
+      - run: rustup override set 1.100.1
+      - run: cargo fmt --all -- --check
+      - run: scripts/host-test.sh
+      - run: python3 scripts/test-tools.py
+  build:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [x86_64-unknown-linux-gnu, x86_64-unknown-linux-musl, aarch64-unknown-linux-gnu, riscv64gc-unknown-linux-gnu]
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install 1.100.1 --profile minimal --target ${{ matrix.target }}
+      - run: rustup override set 1.100.1
+      - run: scripts/build-release.sh ${{ matrix.target }} ../yaid-builds
+  vm:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install 1.100.1 --profile minimal
+      - run: rustup override set 1.100.1
+      - run: sudo apt-get update && sudo apt-get install -y qemu-system-x86 build-essential bc flex bison libelf-dev libssl-dev e2fsprogs xz-utils
+      - run: scripts/build-release.sh x86_64-unknown-linux-gnu ../yaid-builds
+      - run: python3 scripts/test-release.py --kernel-version 5.15.223 --accel tcg --require-all --case happy --case core --case cgroups --case shutdown --case persistent

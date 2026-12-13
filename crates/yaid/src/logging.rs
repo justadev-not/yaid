@@ -519,6 +519,27 @@ mod tests {
         let mut out = [0; 512];
         assert_eq!(log.history(0, &mut out, false).1, 0);
         assert!(log.history(0, &mut out, true).1 > 0);
+        {
+            let mut history = log.history.as_ref().unwrap().borrow_mut();
+            let record = [b'x'; limits::LOG_MESSAGE_BYTES];
+            for i in 1..=limits::LOG_RECORDS + 2 {
+                history.public.push(&record, i as u64 + 10);
+            }
+        }
+        let mut page = [0; yaid_common::protocol::REPLY_DATA];
+        let mut cursor = 0;
+        let mut pages = 0;
+        loop {
+            let (next, count) = log.history(cursor, &mut page, false);
+            assert!(count > 0);
+            assert!(next > cursor);
+            pages += 1;
+            assert!(pages <= limits::LOG_RECORDS);
+            if next == u32::MAX {
+                break;
+            }
+            cursor = next;
+        }
     }
     #[test]
     fn eviction_tracks_actual_sequence() {

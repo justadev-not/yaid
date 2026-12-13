@@ -6,6 +6,9 @@ import importlib.util
 import json
 from pathlib import Path
 import tempfile
+import subprocess
+import shutil
+import re
 import unittest
 from unittest.mock import patch
 
@@ -20,6 +23,7 @@ def load(name):
 setup = load('test-release')
 vm = load('vm-test')
 image = load('mkinitramfs')
+package = load('package-release')
 
 class Tools(unittest.TestCase):
     def test_pins_and_architectures(self):
@@ -90,6 +94,65 @@ class Tools(unittest.TestCase):
         self.assertEqual(guest.boot_console(1, offset=0), 7)
         self.assertEqual(offsets[-1], guest.serial.rfind(b'yaesh:/# '))
         self.assertGreater(offsets[-1], offsets[0])
+
+    def test_boot_summary_outcomes(self):
+        guest = object.__new__(vm.Guest)
+        guest.expect = lambda pattern, timeout, offset: re.search(pattern, guest.serial[offset:])
+        for suffix, severity in ((b'', 'clean'), (b' (with warnings)', 'warnings'), (b' (with errors)', 'errors')):
+            guest.serial = b'System ready in 12ms' + suffix + b'.'
+            self.assertEqual(guest.boot(1, allowed=(severity,)), 12)
+            self.assertEqual(guest.boot_severity, severity)
+            if severity != 'clean':
+                with self.assertRaises(vm.Failure):
+                    guest.boot(1)
+
+    def test_release_source_is_tracked_and_clean(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            def git(*args):
+                subprocess.run(['git', *args], cwd=root, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            git('init', '-q'); git('config', 'user.name', 'Test'); git('config', 'user.email', 'test@example.invalid')
+            (root/'tracked').write_bytes(b'original')
+            git('add', 'tracked'); git('commit', '-qm', 'test')
+            (root/'secret').write_bytes(b'untracked')
+            commit, tree, entries = package.source_entries(root, 'release')
+            self.assertEqual(entries, [('release/tracked', 0o644, b'original')])
+            package.archive(root/'a.gz', entries, 0)
+            package.archive(root/'b.gz', entries, 0)
+            self.assertEqual((root/'a.gz').read_bytes(), (root/'b.gz').read_bytes())
+            (root/'tracked').write_bytes(b'changed')
+            with self.assertRaisesRegex(ValueError, 'differ from HEAD'):
+                package.source_entries(root, 'release')
+            build = root/'builds'/'target'; build.mkdir(parents=True)
+            hashes = {}
+            for name in package.PRODUCTION + package.TEST:
+                (build/name).write_bytes(name.encode())
+                hashes[name] = hashlib.sha256(name.encode()).hexdigest()
+            (build/'build-info.json').write_text(json.dumps(dict(source_commit=commit, source_tree=tree, tracked_clean=True, target='target', production_features=package.FEATURES, sha256=hashes)))
+            production, tests = package.staged_entries(root/'builds', commit, tree)
+            self.assertEqual(len(production), 4)
+            self.assertEqual(len(tests), 4)
+            (build/'yaid').write_bytes(b'corrupted')
+            with self.assertRaisesRegex(ValueError, 'digest mismatch'):
+                package.staged_entries(root/'builds', commit, tree)
+
+    @unittest.skipUnless(all(shutil.which(x) for x in ('cc', 'strip', 'readelf')), 'native ELF tools unavailable')
+    def test_elf_audit_requires_symbols(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            source = root/'test.c'; exe = root/'test'
+            source.write_text('void _start(void) { for (;;) {} }\n')
+            subprocess.run(['cc', '-nostdlib', '-static', '-fno-pie', '-no-pie', '-Wl,-z,noexecstack', str(source), '-o', str(exe)], check=True)
+            audit = ['sh', str(HERE/'audit-elf.sh'), str(exe)]
+            self.assertEqual(subprocess.run(audit, capture_output=True).returncode, 0)
+            subprocess.run(['strip', str(exe)], check=True)
+            self.assertNotEqual(subprocess.run(audit, capture_output=True).returncode, 0)
+
+    def test_build_rejects_probe_options(self):
+        with tempfile.TemporaryDirectory() as d:
+            result = subprocess.run(['sh', str(HERE/'build-release.sh'), 'x86_64-unknown-linux-gnu', d, '--features', 'panic-probe'], capture_output=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(b'Unsupported extra Cargo option', result.stderr)
 
     def test_certificates_stay_disabled(self):
         for symbol in ('WIRELESS','CFG80211','SYSTEM_DATA_VERIFICATION','SYSTEM_TRUSTED_KEYRING','SYSTEM_REVOCATION_LIST'):

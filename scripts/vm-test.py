@@ -123,17 +123,19 @@ class Guest:
         pattern = re.compile(pattern, re.M)
         return self.wait(lambda: pattern.search(self.serial, offset), timeout, repr(pattern.pattern))
 
-    def boot(self, timeout, offset=0, success=True):
-        if success:
-            match = self.expect(rb'System ready in (\d+)ms', timeout, offset)
-            return int(match.group(1))
-        return None
+    def boot_summary(self, timeout, offset=0, allowed=('clean',)):
+        match = self.expect(rb'System ready in (\d+)ms(?: \(with (warnings|errors)\))?\.', timeout, offset)
+        severity = (match.group(2) or b'clean').decode()
+        check(severity in allowed, f'unexpected boot outcome: {severity}; expected {allowed}')
+        self.boot_severity = severity
+        return match
+
+    def boot(self, timeout, offset=0, allowed=('clean',)):
+        return int(self.boot_summary(timeout, offset, allowed).group(1))
 
     def boot_console(self, timeout, offset=0):
         """Synchronize on the new boot summary, banner and prompt in that order."""
-        summary = self.expect(rb'System ready in (\d+)ms', timeout, offset)
-        # A power request can print an old shell prompt before the reset.
-        # Only accept a prompt emitted by the shell after this boot summary.
+        summary = self.boot_summary(timeout, offset)
         banner = self.expect(rb'Yet Another Emergency Shell', timeout, summary.end())
         self.expect(PROMPT, timeout, banner.end())
         return int(summary.group(1))
@@ -240,7 +242,12 @@ def run_case(args, case, run, work):
             else:
                 result['poweroff_ms'] = guest.power('poweroff', args.timeout)
         else:
-            result['boot_ms'] = guest.boot(args.timeout)
+            allowed = {'warning': ('warnings',), 'failures': ('errors',),
+                       'containment': ('errors',), 'readiness': ('errors',),
+                       'core': ('errors',), 'reload': ('errors',), 'cgroups': ('errors',),
+                       'startup-only': ('clean', 'errors')}.get(case, ('clean',))
+            result['boot_ms'] = guest.boot(args.timeout, allowed=allowed)
+            result['boot_severity'] = guest.boot_severity
             prompt = guest.expect(PROMPT, args.timeout)
             summary = re.search(rb'System ready in \d+ms[^\r\n]*', guest.serial)
             banner = guest.serial.find(b'Yet Another Emergency Shell')
@@ -347,6 +354,15 @@ def run_case(args, case, run, work):
                 check(new_match is not None and b'/sys/fs/cgroup'+new_match.group(1) != original.encode(), 'new process did not receive a distinct managed group')
                 check(b'yaesh: ' not in guest.command(f'rmdir {original}'), 'replacement cleanup failed')
                 check(b'yaesh: ' not in guest.command(f'rmdir {external}'), 'external cleanup failed')
+                deep_root = '/sys/fs/cgroup' + new_match.group(1).decode()
+                deep = deep_root
+                for _ in range(48):
+                    deep += '/d'
+                    check(b'yaesh: ' not in guest.command(f'mkdir {deep}'), 'deep cgroup creation failed')
+                guest.accepted('restart managed.service')
+                _, newest = guest.status('managed.service', {'Active'}, 30)
+                check(newest != new, 'deep cgroup retirement blocked restart')
+                check(b'ENOENT' in guest.command(f'cat {deep_root}/cgroup.events'), 'deep cgroup survived retirement')
                 guest.accepted('start nested.service'); guest.status('nested.service', {'Active'})
                 guest.accepted('stop nested.service'); guest.status('nested.service', {'Inactive'})
                 check(b'graceful' in guest.command('cat /run/yaid-nested-term'), 'nested process did not receive graceful TERM')
