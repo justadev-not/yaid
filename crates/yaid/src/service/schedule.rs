@@ -158,11 +158,24 @@ impl Manager<'_> {
             .iter()
             .filter(|s| s.process.is_some())
             .count();
+        // Preserve configuration order, but reconsider only queued jobs on
+        // subsequent passes. Starts and failures only change the current slot.
+        let mut queued = [0u16; limits::SERVICES];
+        let mut count = 0;
+        if !self.shutdown {
+            for (id, slot) in self.slots[..self.config.count].iter().enumerate() {
+                if slot.state == State::Queued {
+                    queued[count] = id as u16;
+                    count += 1;
+                }
+            }
+        }
         // At most N passes, each pass must transition at least one queued job.
         let mut transitions = 0;
         'schedule: for _ in 0..self.config.count {
             let mut changed = false;
-            for id in 0..self.config.count {
+            for &id in &queued[..count] {
+                let id = usize::from(id);
                 if self.shutdown || self.slots[id].state != State::Queued {
                     continue;
                 }
@@ -253,6 +266,18 @@ impl Manager<'_> {
                 }
             }
             if !changed {
+                break;
+            }
+            let mut remaining = 0;
+            for i in 0..count {
+                let id = queued[i];
+                if self.slots[usize::from(id)].state == State::Queued {
+                    queued[remaining] = id;
+                    remaining += 1;
+                }
+            }
+            count = remaining;
+            if count == 0 {
                 break;
             }
         }
