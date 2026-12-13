@@ -760,10 +760,23 @@ pub(crate) fn read_open_file<'a>(
     Ok(text)
 }
 
+// The same serialized size budget applies to initial reads and reloads.
+fn account_definition(total: &mut usize, name: usize, len: usize) -> Result<(), Errno> {
+    *total = total
+        .checked_add(8)
+        .and_then(|n| n.checked_add(name))
+        .and_then(|n| n.checked_add(len))
+        .ok_or(Errno(7))?;
+    if *total > limits::CONFIG_SNAPSHOT_BYTES {
+        return Err(Errno(7));
+    }
+    Ok(())
+}
 fn scan_files(
     mut visit: impl FnMut(&str, Result<&str, Errno>) -> Result<(), Errno>,
 ) -> Result<(), Errno> {
     let mut data = [0u8; limits::CONFIG_BYTES];
+    let mut total = 0;
     let base = syscall::open(
         c"/etc/yaid",
         O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW,
@@ -774,7 +787,10 @@ fn scan_files(
         Err(e) => Err(e),
     };
     match global {
-        Ok(text) => visit("", Ok(text))?,
+        Ok(text) => {
+            account_definition(&mut total, 0, text.len())?;
+            visit("", Ok(text))?;
+        }
         Err(Errno::ENOENT) => {}
         Err(e) => return Err(e),
     }
@@ -818,6 +834,9 @@ fn scan_files(
                 Ok(fd) => read_open_file(&fd, &mut data, true),
                 Err(e) => Err(e),
             };
+            if let Ok(text) = read {
+                account_definition(&mut total, name.len(), text.len())?;
+            }
             visit(name, read)?;
         }
     }
@@ -830,7 +849,7 @@ fn initialize_config(config: &mut Config) -> Result<(), Errno> {
 }
 pub fn load(config: &mut Config, log: &Logger) -> Result<(), Errno> {
     initialize_config(config)?;
-    scan_files(|name, data| {
+    let loaded = scan_files(|name, data| {
         if name.is_empty() {
             if let Err(e) = parse_global(config, data?) {
                 log.error(format_args!("yaid.conf: {e}"));
@@ -850,7 +869,13 @@ pub fn load(config: &mut Config, log: &Logger) -> Result<(), Errno> {
             }
         }
         Ok(())
-    })?;
+    });
+    if loaded == Err(Errno(7)) {
+        log.error(format_args!(
+            "Configuration capacity exceeded (definitions, entries, strings or snapshot bytes)"
+        ));
+    }
+    loaded?;
     finalize(config, log);
     validate_handover(config, log)
 }
@@ -858,15 +883,8 @@ pub fn load(config: &mut Config, log: &Logger) -> Result<(), Errno> {
 /// The snapshot consists of length-prefixed UTF-8 filenames and file bytes.
 /// No native Rust representation crosses the process boundary.
 pub fn snapshot(fd: &syscall::Fd) -> Result<(), Errno> {
-    let mut total = 0usize;
     scan_files(|name, data| {
         let data = data?;
-        total = total
-            .checked_add(8 + name.len() + data.len())
-            .ok_or(Errno(7))?;
-        if total > limits::CONFIG_SNAPSHOT_BYTES {
-            return Err(Errno(7));
-        }
         syscall::write_all(fd.raw(), &(name.len() as u32).to_le_bytes())?;
         syscall::write_all(fd.raw(), &(data.len() as u32).to_le_bytes())?;
         syscall::write_all(fd.raw(), name.as_bytes())?;
@@ -896,10 +914,7 @@ pub fn load_snapshot(config: &mut Config, log: &Logger, fd: &syscall::Fd) -> Res
         if n > name.len() || len > data.len() {
             return Err(Errno(7));
         }
-        total = total.checked_add(8 + n + len).ok_or(Errno(7))?;
-        if total > limits::CONFIG_SNAPSHOT_BYTES {
-            return Err(Errno(7));
-        }
+        account_definition(&mut total, n, len)?;
         syscall::read_exact(fd, &mut name[..n])?;
         syscall::read_exact(fd, &mut data[..len])?;
         let name = str::from_utf8(&name[..n]).map_err(|_| Errno::EINVAL)?;
@@ -1155,6 +1170,14 @@ mod tests {
         }
         cfg.used = limits::STRINGS - 1;
         assert!(cfg.store("x").is_err());
+    }
+    #[test]
+    fn shared_snapshot_capacity() {
+        let mut used = limits::CONFIG_SNAPSHOT_BYTES - 9;
+        assert_eq!(account_definition(&mut used, 1, 0), Ok(()));
+        assert_eq!(used, limits::CONFIG_SNAPSHOT_BYTES);
+        assert_eq!(account_definition(&mut used, 0, 0), Err(Errno(7)));
+        assert_eq!(account_definition(&mut { usize::MAX }, 0, 0), Err(Errno(7)));
     }
     #[test]
     fn malformed_snapshots_fail() {

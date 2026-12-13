@@ -401,7 +401,7 @@ impl Logger {
             if h.public.evicted.is_some_and(|seq| seq >= cursor)
                 || (privileged && h.private.evicted.is_some_and(|seq| seq >= cursor))
             {
-                let marker = b"[yaid: earlier log records discarded]\n";
+                let marker = crate::limits::LOG_LOSS_MARKER;
                 if out.len() >= marker.len() {
                     out[..marker.len()].copy_from_slice(marker);
                     n = marker.len();

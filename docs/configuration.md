@@ -216,6 +216,8 @@ registry has one main-process slot per service. The process limit is an
 additional concurrent-start cap, not a separate 1024-entry descendant table;
 untracked child reaping does not consume any slot. A config file is limited to
 64 KiB, total stored strings to 512 KiB, and values to less than 4096 bytes.
+The combined serialized configuration (filenames, lengths and file contents)
+is limited to 2 MiB for both boot and reload.
 
 The exact logo is embedded from `logo.txt`. Timestamps use monotonic elapsed
 milliseconds. ANSI colors and a small spinner can be disabled at build time.

@@ -2,6 +2,8 @@
 pub const SOCKET: &core::ffi::CStr = c"/run/yaid/control.sock";
 pub const MAX: usize = 4096;
 pub const HEADER: usize = 12;
+pub const REPLY_HEADER: usize = 8;
+pub const REPLY_DATA: usize = MAX - HEADER - REPLY_HEADER;
 pub const LIST: u16 = 1;
 pub const STATUS: u16 = 2;
 pub const START: u16 = 3;

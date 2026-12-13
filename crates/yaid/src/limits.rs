@@ -3,13 +3,17 @@ pub const EVENT_BATCH: usize = 64;
 pub const SIGNAL_BUDGET: usize = 64;
 pub const REAP_BUDGET: usize = 128;
 pub const LOG_MESSAGE_BYTES: usize = 512;
+#[cfg(feature = "log-history")]
+pub const LOG_LOSS_MARKER: &[u8] = b"[yaid: earlier log records discarded]\n";
 pub const DEBUG_LOGGING: bool = false;
 
 const _: () = {
     assert!(EVENT_BATCH > 0 && EVENT_BATCH <= 1024);
     assert!(SIGNAL_BUDGET > 0 && SIGNAL_BUDGET <= 4096);
     assert!(REAP_BUDGET > 0 && REAP_BUDGET <= 4096);
-    assert!(LOG_MESSAGE_BYTES >= 128 && LOG_MESSAGE_BYTES <= 4096);
+    assert!(LOG_MESSAGE_BYTES >= 128 && LOG_MESSAGE_BYTES <= yaid_common::protocol::REPLY_DATA);
+    #[cfg(feature = "log-history")]
+    assert!(LOG_MESSAGE_BYTES + LOG_LOSS_MARKER.len() <= yaid_common::protocol::REPLY_DATA);
 };
 
 pub const SERVICES: usize = 256;
@@ -33,7 +37,9 @@ pub const ANIMATION: bool = true;
 const _: () = {
     assert!(SERVICES > 0 && SERVICES <= u16::MAX as usize && DIRECTORY_ENTRIES >= SERVICES);
     assert!(PROCESSES > 0 && DEPENDENCIES > 0 && ARGUMENTS > 0 && ENVIRONMENT > 0);
-    assert!(STRINGS <= u32::MAX as usize && CONFIG_BYTES > 0 && NAME_BYTES < PATH_BYTES);
+    assert!(STRINGS <= u32::MAX as usize && CONFIG_BYTES > 0 && CONFIG_BYTES <= u32::MAX as usize);
+    assert!(NAME_BYTES > 0 && NAME_BYTES + 22 <= 256 && NAME_BYTES < PATH_BYTES);
+    assert!(CONFIG_SNAPSHOT_BYTES >= CONFIG_BYTES + NAME_BYTES + 8);
     assert!(RESTART_HISTORY > 0 && RESTART_HISTORY <= 255);
 };
 

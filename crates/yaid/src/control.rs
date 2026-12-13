@@ -177,12 +177,15 @@ impl Control {
                             epoll,
                             log,
                             power,
-                            &mut body[8..],
+                            &mut body[p::REPLY_HEADER..],
                         );
                         body[..4].copy_from_slice(&code.to_le_bytes());
                         body[4..8].copy_from_slice(&cursor.to_le_bytes());
-                        let Some(n) = p::encode(&mut client.response, p::REPLY, &body[..8 + len])
-                        else {
+                        let Some(n) = p::encode(
+                            &mut client.response,
+                            p::REPLY,
+                            &body[..p::REPLY_HEADER + len],
+                        ) else {
                             close_client(epoll, slot);
                             continue;
                         };
