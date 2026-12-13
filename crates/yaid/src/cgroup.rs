@@ -337,7 +337,7 @@ fn terminate_tree(
             {
                 continue;
             }
-            match syscall::open_at(dir, name, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW) {
+            match syscall::open_beneath(dir, name, true) {
                 Ok(child) => {
                     terminate_tree(mount, &child, skip, signal, depth + 1, entries, tasks)?
                 }
@@ -348,7 +348,8 @@ fn terminate_tree(
     }
 }
 /// Return the next child directory, ignoring pseudo-files. No pathname escape.
-fn next_child(dir: &Fd, budget: &mut usize) -> Result<Option<[u8; 256]>> {
+fn next_child(dir: &Fd) -> Result<Option<[u8; 256]>> {
+    let mut budget = crate::limits::DIRECTORY_ENTRIES;
     syscall::rewind(dir)?;
     let mut bytes = [0u8; 4096];
     loop {
@@ -360,7 +361,7 @@ fn next_child(dir: &Fd, budget: &mut usize) -> Result<Option<[u8; 256]>> {
             return Ok(None);
         }
         for entry in yaid_common::kernel_records::directory_entries(&bytes[..n]) {
-            *budget = budget.checked_sub(1).ok_or(Errno(7))?;
+            budget = budget.checked_sub(1).ok_or(Errno(7))?;
             let entry = entry?;
             let name = entry.name;
             if entry.kind != yaid_common::kernel_records::DT_DIR
@@ -378,62 +379,73 @@ fn next_child(dir: &Fd, budget: &mut usize) -> Result<Option<[u8; 256]>> {
         }
     }
 }
+// Keep only the current directory open. The relative path is rooted at the
+// original descriptor, and a leaf is rechecked by identity before unlinking.
+// This avoids a descriptor and a stack frame per nesting level. A pass that
+// prunes any leaves may yield and resume from the root next time.
 fn prune_empty(root: &Fd) -> Result<bool> {
-    const DEPTH: usize = crate::limits::CGROUP_DEPTH;
-    let mut dirs: [Option<Fd>; DEPTH] = [const { None }; DEPTH];
-    let mut names = [[0u8; 256]; DEPTH];
-    let mut depth = 0;
-    let mut budget = crate::limits::CGROUP_SCAN_BUDGET;
-    loop {
-        let parent = if depth == 0 {
-            root
-        } else {
-            dirs[depth - 1].as_ref().ok_or(Errno::EIO)?
-        };
-        match next_child(parent, &mut budget) {
-            Ok(Some(name)) => {
-                if depth == DEPTH {
-                    return Ok(false);
-                }
-                let c = CStr::from_bytes_until_nul(&name).map_err(|_| Errno::EINVAL)?;
-                match syscall::open_at(parent, c, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW) {
-                    Ok(fd) => {
-                        dirs[depth] = Some(fd);
-                        names[depth] = name;
-                        depth += 1;
-                    }
+    let mut path = [0u8; crate::limits::PATH_BYTES];
+    let mut len = 0;
+    let mut current: Option<Fd> = None;
+    let mut progress = false;
+    for _ in 0..crate::limits::CGROUP_SCAN_BUDGET {
+        let dir = current.as_ref().unwrap_or(root);
+        match next_child(dir)? {
+            Some(name) => {
+                let name = CStr::from_bytes_until_nul(&name).map_err(|_| Errno::EINVAL)?;
+                let child = match syscall::open_beneath(dir, name, true) {
+                    Ok(fd) => fd,
                     Err(Errno::ENOENT) => continue,
                     Err(e) => return Err(e),
-                }
-            }
-            Ok(None) if depth == 0 => return Ok(true),
-            Ok(None) => {
-                depth -= 1;
-                let old = dirs[depth].take().ok_or(Errno::EIO)?;
-                let parent = if depth == 0 {
-                    root
-                } else {
-                    dirs[depth - 1].as_ref().ok_or(Errno::EIO)?
                 };
-                let c = CStr::from_bytes_until_nul(&names[depth]).map_err(|_| Errno::EINVAL)?;
-                // Compare identity again before removal. A concurrently populated
-                // directory cannot be rmdir'ed by the kernel.
-                match syscall::open_at(parent, c, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW) {
-                    Ok(new) if syscall::file_identity(&old)? == syscall::file_identity(&new)? => {
-                        match syscall::unlink_at(parent, c, true) {
-                            Ok(()) | Err(Errno::ENOENT) => {}
-                            Err(e) if matches!(e.0, 16 | 39) => return Ok(false),
+                let bytes = name.to_bytes();
+                let end = len + usize::from(len != 0) + bytes.len();
+                if end >= path.len() {
+                    return Err(Errno(36));
+                }
+                if len != 0 {
+                    path[len] = b'/';
+                    len += 1;
+                }
+                path[len..end].copy_from_slice(bytes);
+                len = end;
+                path[len] = 0;
+                current = Some(child);
+            }
+            None if len == 0 => return Ok(true),
+            None => {
+                let leaf = current.take().ok_or(Errno::EIO)?;
+                let slash = path[..len].iter().rposition(|&b| b == b'/');
+                let start = slash.map_or(0, |i| i + 1);
+                let mut name = [0u8; 256];
+                name[..len - start].copy_from_slice(&path[start..len]);
+                let name = CStr::from_bytes_until_nul(&name).map_err(|_| Errno::EINVAL)?;
+                len = slash.unwrap_or(0);
+                path[len] = 0;
+                current = if len == 0 {
+                    None
+                } else {
+                    let relative =
+                        CStr::from_bytes_with_nul(&path[..len + 1]).map_err(|_| Errno::EINVAL)?;
+                    Some(syscall::open_beneath(root, relative, true)?)
+                };
+                let parent = current.as_ref().unwrap_or(root);
+                match syscall::open_beneath(parent, name, true) {
+                    Ok(new) if syscall::file_identity(&leaf)? == syscall::file_identity(&new)? => {
+                        match syscall::unlink_at(parent, name, true) {
+                            Ok(()) | Err(Errno::ENOENT) => progress = true,
+                            Err(Errno(16 | 39)) => return Ok(false),
                             Err(e) => return Err(e),
                         }
                     }
-                    Ok(_) | Err(Errno::ENOENT) => {}
+                    Ok(_) => return Err(Errno(116)),
+                    Err(Errno::ENOENT) => progress = true,
                     Err(e) => return Err(e),
                 }
             }
-            Err(e) if e.0 == 7 => return Ok(false),
-            Err(e) => return Err(e),
         }
     }
+    if progress { Ok(false) } else { Err(Errno(7)) }
 }
 pub fn ack_events(fd: &Fd) -> Result<()> {
     syscall::rewind(fd)?;
@@ -454,6 +466,27 @@ fn parse_populated(bytes: &[u8]) -> Result<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn prune_deep_tree_with_non_utf8_names() {
+        extern crate std;
+        use std::{
+            ffi::{CString, OsStr},
+            fs,
+            os::unix::ffi::OsStrExt,
+        };
+        let base = std::env::temp_dir().join(std::format!("yaid-prune-{}", syscall::getpid()));
+        fs::create_dir(&base).unwrap();
+        let mut path = base.clone();
+        for _ in 0..48 {
+            path.push(OsStr::from_bytes(b"x\xff"));
+            fs::create_dir(&path).unwrap();
+        }
+        let name = CString::new(base.as_os_str().as_bytes()).unwrap();
+        let root = syscall::open(&name, O_RDONLY | O_DIRECTORY | O_CLOEXEC).unwrap();
+        let result = prune_empty(&root);
+        let _ = fs::remove_dir_all(&base);
+        assert_eq!(result, Ok(true));
+    }
     #[test]
     fn populated_requires_explicit_value() {
         assert_eq!(parse_populated(b"populated 0\nfrozen 0\n"), Ok(true));

@@ -158,6 +158,7 @@ impl Manager<'_> {
                 0
             };
             slot.manual_restart = false;
+            self.wake = true;
         }
     }
     pub fn request_stop(

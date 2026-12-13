@@ -53,6 +53,7 @@ impl fmt::Display for Errno {
             98 => "EADDRINUSE",
             110 => "ETIMEDOUT",
             111 => "ECONNREFUSED",
+            116 => "ESTALE",
             _ => return write!(f, "errno {}", self.0),
         };
         write!(f, "{name} (errno {})", self.0)
