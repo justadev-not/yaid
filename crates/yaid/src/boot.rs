@@ -128,7 +128,8 @@ pub fn initialize(log: &mut Logger) -> BootResult {
         };
         let result = ensure_mount(spec, options);
         if index == 0 {
-            if let Err(error) = syscall::install_console() {
+            // SAFETY: early boot, before opening persistent descriptors.
+            if let Err(error) = unsafe { syscall::install_console() } {
                 log.warn(format_args!("console attachment failed: {error}"));
                 degraded = true;
             }

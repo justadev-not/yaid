@@ -86,7 +86,7 @@ impl Manager<'_> {
                             "{}: stop registration: {e}",
                             self.config.name(id)
                         ));
-                        slot.reason = "stop registration failed";
+                        slot.reason = Reason::StopRegistration;
                         slot.stop_phase = slot.stop_phase.escalate();
                         if let Some(p) = &mut slot.process {
                             let _ = syscall::pidfd_signal(&p.pidfd, SIGKILL);

@@ -13,8 +13,8 @@ impl Manager<'_> {
     pub fn detail(&self, id: usize, out: &mut impl core::fmt::Write) {
         self.status(id, out);
         let slot = &self.slots[id];
-        if !slot.reason.is_empty() {
-            let _ = writeln!(out, "  Reason: {}", slot.reason);
+        if slot.reason != Reason::None {
+            let _ = writeln!(out, "  Reason: {}", slot.reason.text());
         }
         if let Some((code, status)) = slot.last_exit {
             let _ = match code {

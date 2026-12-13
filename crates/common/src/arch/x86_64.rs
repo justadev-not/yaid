@@ -24,7 +24,7 @@ pub(crate) mod nr {
     pub const RENAMEAT2: usize = 316;
     pub const FCHOWNAT: usize = 260;
     pub const PPOLL: usize = 271;
-    pub const FTRUNCATE: usize = 77;
+
     pub const IOCTL: usize = 16;
     pub const SOCKET: usize = 41;
     pub const RECVMSG: usize = 47;

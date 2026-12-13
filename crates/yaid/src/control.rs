@@ -204,7 +204,15 @@ impl Control {
                 Ok(()) => close_client(epoll, slot),
                 Err(Errno::EAGAIN | Errno::EINTR) => {
                     // A seqpacket send is atomic. Retry only the response, never the request.
-                    if syscall::epoll_watch(epoll, &client.fd, TOKEN, 0x004, true).is_err() {
+                    if syscall::epoll_watch(
+                        epoll,
+                        &client.fd,
+                        TOKEN,
+                        yaid_common::abi::EPOLLOUT,
+                        true,
+                    )
+                    .is_err()
+                    {
                         close_client(epoll, slot);
                     }
                 }

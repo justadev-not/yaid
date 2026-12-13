@@ -15,7 +15,7 @@ fn unlink_at_raw(dir: i32, path: &CStr, directory: bool) -> Result<()> {
             [
                 dir as usize,
                 path.as_ptr() as usize,
-                if directory { 0x200 } else { 0 },
+                if directory { AT_REMOVEDIR } else { 0 },
                 0,
                 0,
                 0,
@@ -74,7 +74,7 @@ fn rename_raw(dir: i32, from: &CStr, to: &CStr, replace: bool) -> Result<()> {
                 from.as_ptr() as usize,
                 dir as usize,
                 to.as_ptr() as usize,
-                usize::from(!replace),
+                if replace { 0 } else { RENAME_NOREPLACE },
                 0,
             ],
         )
@@ -97,7 +97,7 @@ pub fn create_file_at(dir: &Fd, path: &CStr) -> Result<Fd> {
     if !single_component(path) {
         return Err(Errno::EINVAL);
     }
-    let flags = O_WRONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK | 0x40 | 0x80;
+    let flags = O_WRONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK | O_CREAT | O_EXCL;
     let fd = Fd::from_result(unsafe {
         call(
             nr::OPENAT,
@@ -228,4 +228,238 @@ mod tests {
         drop(fd);
         fs::remove_dir_all(&base).unwrap();
     }
+}
+
+pub fn open(path: &CStr, flags: usize) -> Result<Fd> {
+    open_at_raw(AT_FDCWD, path, flags)
+}
+pub fn open_at(dir: &Fd, path: &CStr, flags: usize) -> Result<Fd> {
+    if !single_component(path) {
+        return Err(Errno::EINVAL);
+    }
+    open_at_raw(dir.raw(), path, flags)
+}
+fn single_component(path: &CStr) -> bool {
+    let b = path.to_bytes();
+    !b.is_empty() && !b.contains(&b'/') && !matches!(b, b"." | b"..")
+}
+fn open_at_raw(dir: i32, path: &CStr, flags: usize) -> Result<Fd> {
+    // No creating opens are supported by this wrapper.
+    if flags & !(O_RDWR | O_WRONLY | O_NOCTTY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW | O_DIRECTORY)
+        != 0
+        || flags & 3 == 3
+    {
+        return Err(Errno::EINVAL);
+    }
+    // SAFETY: CStr guarantees NUL termination; mode is zero.
+    Fd::from_result(unsafe {
+        call(
+            nr::OPENAT,
+            [dir as usize, path.as_ptr() as usize, flags, 0, 0, 0],
+        )
+    })
+}
+
+pub fn mkdir(path: &CStr, mode: u32) -> Result<()> {
+    mkdir_at_raw(AT_FDCWD, path, mode)
+}
+pub fn mkdir_at(dir: &Fd, path: &CStr, mode: u32) -> Result<()> {
+    if !single_component(path) {
+        return Err(Errno::EINVAL);
+    }
+    mkdir_at_raw(dir.raw(), path, mode)
+}
+fn mkdir_at_raw(dir: i32, path: &CStr, mode: u32) -> Result<()> {
+    // SAFETY: path is a NUL-terminated string valid for the duration of the call.
+    decode(unsafe {
+        call(
+            nr::MKDIRAT,
+            [dir as usize, path.as_ptr() as usize, mode as usize, 0, 0, 0],
+        )
+    })
+    .map(|_| ())
+}
+
+pub struct Directory {
+    pub mount_id: u64,
+}
+pub fn directory(path: &CStr) -> Result<Directory> {
+    path_mount(path, true)
+}
+pub fn mount_id(path: &CStr) -> Result<u64> {
+    path_mount(path, false).map(|d| d.mount_id)
+}
+fn path_mount(path: &CStr, directory_only: bool) -> Result<Directory> {
+    let mut result = Statx([0; 256]);
+    // SAFETY: path is NUL terminated; result is correctly sized and aligned.
+    decode(unsafe {
+        call(
+            nr::STATX,
+            [
+                AT_FDCWD as usize,
+                path.as_ptr() as usize,
+                AT_SYMLINK_NOFOLLOW,
+                (STATX_TYPE | STATX_MNT_ID) as usize,
+                &mut result as *mut Statx as usize,
+                0,
+            ],
+        )
+    })?;
+    if result.mask() & (STATX_TYPE | STATX_MNT_ID) != STATX_TYPE | STATX_MNT_ID {
+        return Err(Errno::EOPNOTSUPP);
+    }
+    if directory_only && result.mode() & S_IFMT != S_IFDIR {
+        return Err(Errno::ENOTDIR);
+    }
+    Ok(Directory {
+        mount_id: result.mount_id(),
+    })
+}
+pub fn filesystem_type(path: &CStr) -> Result<i64> {
+    let mut result = StatFs([0; 15]);
+    // SAFETY: path is NUL terminated; result matches x86-64 kernel statfs.
+    decode(unsafe {
+        call(
+            nr::STATFS,
+            [
+                path.as_ptr() as usize,
+                &mut result as *mut StatFs as usize,
+                0,
+                0,
+                0,
+                0,
+            ],
+        )
+    })?;
+    Ok(result.0[0])
+}
+pub fn mount(
+    source: &CStr,
+    target: &CStr,
+    kind: &CStr,
+    flags: usize,
+    data: Option<&CStr>,
+) -> Result<()> {
+    // SAFETY: all string arguments are NUL terminated; optional data is either
+    // a valid filesystem option string or NULL. This wrapper handles only
+    // the string-valued mount interfaces used by essential pseudo-filesystems.
+    decode(unsafe {
+        call(
+            nr::MOUNT,
+            [
+                source.as_ptr() as usize,
+                target.as_ptr() as usize,
+                kind.as_ptr() as usize,
+                flags,
+                data.map_or(0, |s| s.as_ptr() as usize),
+                0,
+            ],
+        )
+    })
+    .map(|_| ())
+}
+
+pub fn file_identity(fd: &Fd) -> Result<(u64, u64, u32)> {
+    let mut st = Statx([0; 256]);
+    let mask = 0x1104; // STATX_MNT_ID | STATX_INO | STATX_NLINK
+    // SAFETY: exact statx buffer, empty path and valid descriptor.
+    decode(unsafe {
+        call(
+            nr::STATX,
+            [
+                fd.raw() as usize,
+                c"".as_ptr() as usize,
+                AT_EMPTY_PATH,
+                mask,
+                &mut st as *mut _ as usize,
+                0,
+            ],
+        )
+    })?;
+    if st.mask() as usize & mask != mask {
+        return Err(Errno::EIO);
+    }
+    let ino = u64::from_ne_bytes(st.0[32..40].try_into().map_err(|_| Errno::EIO)?);
+    let mount = u64::from_ne_bytes(st.0[144..152].try_into().map_err(|_| Errno::EIO)?);
+    let links = u32::from_ne_bytes(st.0[16..20].try_into().map_err(|_| Errno::EIO)?);
+    Ok((mount, ino, links))
+}
+pub fn getdents(fd: &Fd, bytes: &mut [u8]) -> Result<usize> {
+    // SAFETY: the slice is writable and the kernel receives its exact length.
+    decode(unsafe {
+        call(
+            nr::GETDENTS64,
+            [
+                fd.raw() as usize,
+                bytes.as_mut_ptr() as usize,
+                bytes.len(),
+                0,
+                0,
+                0,
+            ],
+        )
+    })
+}
+
+/// Check the opened file, not a separately resolved pathname. Configuration
+/// and PID files are regular files; special files must not be read as config.
+pub fn regular_file(fd: &Fd, trusted: bool) -> Result<()> {
+    check_file_type(fd, S_IFREG, trusted)
+}
+pub fn trusted_directory(fd: &Fd) -> Result<()> {
+    check_file_type(fd, S_IFDIR, true)
+}
+fn check_file_type(fd: &Fd, kind: u16, trusted: bool) -> Result<()> {
+    let mut st = Statx([0; 256]);
+    // SAFETY: empty C string and native statx buffer, valid for the call.
+    decode(unsafe {
+        call(
+            nr::STATX,
+            [
+                fd.raw() as usize,
+                c"".as_ptr() as usize,
+                AT_EMPTY_PATH,
+                0x0b,
+                &mut st as *mut _ as usize,
+                0,
+            ],
+        )
+    })?;
+    let uid = u32::from_ne_bytes([st.0[20], st.0[21], st.0[22], st.0[23]]);
+    if st.mask() & 0x0b != 0x0b
+        || st.mode() & S_IFMT != kind
+        || (trusted && (uid != 0 || st.mode() & 0o022 != 0))
+    {
+        return Err(Errno::EINVAL);
+    }
+    Ok(())
+}
+
+/// Open a file within an already opened directory. No symlink traversal or
+/// escape is permitted. For PID files, also prohibit nested mounts (e.g. FUSE).
+pub fn open_beneath(dir: &Fd, path: &CStr, same_mount: bool) -> Result<Fd> {
+    if path.to_bytes().is_empty() || path.to_bytes().starts_with(b"/") {
+        return Err(Errno::EINVAL);
+    }
+    // struct open_how: flags, mode, resolve, each native u64.
+    let how = [
+        (O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK) as u64,
+        0,
+        0x08 | 0x04 | if same_mount { 0x01 } else { 0 },
+    ];
+    // SAFETY: valid directory descriptor, NUL-terminated relative path,
+    // and exact open_how layout. No creation flags.
+    Fd::from_result(unsafe {
+        call(
+            nr::OPENAT2,
+            [
+                dir.raw() as usize,
+                path.as_ptr() as usize,
+                how.as_ptr() as usize,
+                24,
+                0,
+                0,
+            ],
+        )
+    })
 }

@@ -13,6 +13,7 @@
 #include <asm/statfs.h>
 #include <asm/signal.h>
 #include <asm/fcntl.h>
+#include <asm/socket.h>
 #include <linux/openat2.h>
 #include <asm/unistd.h>
 #define SIZE(T, N) _Static_assert(sizeof(T) == (N), #T " size")
@@ -60,3 +61,15 @@ SIZE(struct iovec, 16);
 SIZE(struct cmsghdr, 16);
 SIZE(struct sockaddr_un, 110);
 SIZE(struct pollfd, 8);
+
+_Static_assert(AF_UNIX == 1 && SOCK_DGRAM == 2 && SOCK_SEQPACKET == 5, "Unix socket types");
+_Static_assert(SOL_SOCKET == 1 && SO_PASSCRED == 16 && SO_PEERCRED == 17, "Unix socket options");
+_Static_assert(MSG_NOSIGNAL == 0x4000 && MSG_CMSG_CLOEXEC == 0x40000000 && MSG_TRUNC == 0x20 && MSG_CTRUNC == 8, "message flags");
+_Static_assert(POLLIN == 1 && POLLOUT == 4 && EPOLLPRI == 2 && EPOLLOUT == 4, "event flags");
+_Static_assert(O_CREAT == 0x40 && O_EXCL == 0x80, "file creation flags");
+_Static_assert(CLONE_PIDFD == 0x1000 && CLONE_INTO_CGROUP == (1ULL << 33), "clone flags");
+#if defined(__x86_64__)
+_Static_assert(__NR_getsockname == 51, "getsockname syscall");
+#else
+_Static_assert(__NR_getsockname == 204, "getsockname syscall");
+#endif

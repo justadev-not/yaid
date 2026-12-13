@@ -155,7 +155,7 @@ impl Group {
             O_RDONLY | O_CLOEXEC | O_NOFOLLOW,
         )?;
         ack_events(&fd)?;
-        syscall::epoll_watch(epoll, &fd, token, 0x002, false)?;
+        syscall::epoll_watch(epoll, &fd, token, EPOLLPRI, false)?;
         Ok(fd)
     }
     /// True only when the original group is gone or known empty.

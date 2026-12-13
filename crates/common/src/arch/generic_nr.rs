@@ -21,7 +21,7 @@ pub const GETCWD: usize = 17;
 pub const RENAMEAT2: usize = 276;
 pub const FCHOWNAT: usize = 54;
 pub const PPOLL: usize = 73;
-pub const FTRUNCATE: usize = 46;
+
 pub const IOCTL: usize = 29;
 pub const SOCKET: usize = 198;
 pub const RECVMSG: usize = 212;
