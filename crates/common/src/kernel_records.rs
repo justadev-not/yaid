@@ -66,6 +66,28 @@ mod tests {
         assert!(directory_entries(&record).next().unwrap().is_err());
     }
     #[test]
+    fn malformed_record_stops_batch_without_resynchronizing() {
+        let mut valid = [0u8; 24];
+        valid[16..18].copy_from_slice(&24u16.to_ne_bytes());
+        valid[18] = DT_DIR;
+        valid[19..24].copy_from_slice(b"name\0");
+        for len in [0u16, 1, 19, 49, u16::MAX] {
+            let mut batch = [0u8; 72];
+            batch[..24].copy_from_slice(&valid);
+            batch[24..48].copy_from_slice(&valid);
+            batch[48..].copy_from_slice(&valid);
+            batch[40..42].copy_from_slice(&len.to_ne_bytes());
+            let mut entries = directory_entries(&batch);
+            assert_eq!(entries.next().unwrap().unwrap().name.to_bytes(), b"name");
+            assert!(entries.next().unwrap().is_err());
+            assert!(entries.next().is_none());
+        }
+        valid[19] = 0;
+        let mut entries = directory_entries(&valid);
+        assert!(entries.next().unwrap().is_err());
+        assert!(entries.next().is_none());
+    }
+    #[test]
     fn proc_comm_can_contain_parentheses() {
         let mut fields = proc_stat_fields(b"123 (one ) \xff two) S 1 2 3").unwrap();
         assert_eq!(fields.next(), Some(b"S".as_slice()));
