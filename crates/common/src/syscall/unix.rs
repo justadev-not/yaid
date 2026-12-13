@@ -119,6 +119,12 @@ pub fn recv_packet(fd: &Fd, bytes: &mut [u8]) -> Result<usize> {
     Ok(n)
 }
 pub fn wait_readable(fd: &Fd, timeout: i32) -> Result<bool> {
+    wait_socket(fd, timeout, 1)
+}
+pub fn wait_writable(fd: &Fd, timeout: i32) -> Result<bool> {
+    wait_socket(fd, timeout, 4)
+}
+fn wait_socket(fd: &Fd, timeout: i32, events: i16) -> Result<bool> {
     #[repr(C)]
     struct Poll {
         fd: i32,
@@ -127,7 +133,7 @@ pub fn wait_readable(fd: &Fd, timeout: i32) -> Result<bool> {
     }
     let mut p = Poll {
         fd: fd.raw(),
-        events: 1,
+        events,
         returned: 0,
     };
     let mut time = Timespec {

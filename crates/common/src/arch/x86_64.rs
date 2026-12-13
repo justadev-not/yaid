@@ -5,6 +5,7 @@ pub(crate) mod nr {
     pub const READ: usize = 0;
     pub const CONNECT: usize = 42;
     pub const LISTEN: usize = 50;
+    pub const GETSOCKNAME: usize = 51;
     pub const GETSOCKOPT: usize = 55;
     pub const ACCEPT4: usize = 288;
     pub const UNLINKAT: usize = 263;

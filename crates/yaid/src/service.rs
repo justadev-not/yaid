@@ -515,7 +515,7 @@ impl<'a> Manager<'a> {
         if s.after_boot {
             log.quiet_console(true);
         }
-        match process::launch(self.config, s, self.serial, now, group) {
+        match process::launch(self.config, s, group) {
             Ok(p) => {
                 let registration = Self::register(epoll, &p, slot);
                 slot.process = Some(p);

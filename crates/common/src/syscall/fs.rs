@@ -57,15 +57,24 @@ pub fn chown(path: &CStr, uid: u32, gid: u32) -> Result<()> {
     .map(|_| ())
 }
 pub fn rename(from: &CStr, to: &CStr) -> Result<()> {
+    rename_raw(AT_FDCWD, from, to, true)
+}
+pub fn rename_at(dir: &Fd, from: &CStr, to: &CStr, replace: bool) -> Result<()> {
+    if !single_component(from) || !single_component(to) {
+        return Err(Errno::EINVAL);
+    }
+    rename_raw(dir.raw(), from, to, replace)
+}
+fn rename_raw(dir: i32, from: &CStr, to: &CStr, replace: bool) -> Result<()> {
     decode(unsafe {
         call(
             nr::RENAMEAT2,
             [
-                AT_FDCWD as usize,
+                dir as usize,
                 from.as_ptr() as usize,
-                AT_FDCWD as usize,
+                dir as usize,
                 to.as_ptr() as usize,
-                0,
+                usize::from(!replace),
                 0,
             ],
         )
@@ -83,14 +92,17 @@ pub fn cwd(buf: &mut [u8]) -> Result<usize> {
         )
     })
 }
-pub fn create_file(path: &CStr, exclusive: bool) -> Result<Fd> {
-    let flags =
-        O_WRONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK | 0x40 | if exclusive { 0x80 } else { 0 };
+/// Create a new regular file in a pinned directory; never open a preexisting name.
+pub fn create_file_at(dir: &Fd, path: &CStr) -> Result<Fd> {
+    if !single_component(path) {
+        return Err(Errno::EINVAL);
+    }
+    let flags = O_WRONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK | 0x40 | 0x80;
     let fd = Fd::from_result(unsafe {
         call(
             nr::OPENAT,
             [
-                AT_FDCWD as usize,
+                dir.raw() as usize,
                 path.as_ptr() as usize,
                 flags,
                 0o600,
@@ -100,9 +112,6 @@ pub fn create_file(path: &CStr, exclusive: bool) -> Result<Fd> {
         )
     })?;
     regular_file(&fd, false)?;
-    if !exclusive {
-        decode(unsafe { call(nr::FTRUNCATE, [fd.raw() as usize, 0, 0, 0, 0, 0]) })?;
-    }
     Ok(fd)
 }
 /// Remount the root filesystem, preserving common security and atime flags.
@@ -189,4 +198,34 @@ pub fn set_file_metadata(fd: &Fd, uid: u32, gid: u32, mode: u32) -> Result<()> {
 }
 pub fn fsync(fd: &Fd) -> Result<()> {
     decode(unsafe { call(nr::FSYNC, [fd.raw() as usize, 0, 0, 0, 0, 0]) }).map(|_| ())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn relative_replacement_follows_open_directory() {
+        extern crate std;
+        use std::{ffi::CString, fs, os::unix::ffi::OsStrExt};
+        let base = std::env::temp_dir().join(std::format!("yaid-relative-{}", getpid()));
+        fs::create_dir(&base).unwrap();
+        let original = base.join("original");
+        let moved = base.join("moved");
+        fs::create_dir(&original).unwrap();
+        let path = CString::new(original.as_os_str().as_bytes()).unwrap();
+        let dir = open(&path, O_RDONLY | O_DIRECTORY | O_CLOEXEC).unwrap();
+        fs::rename(&original, &moved).unwrap();
+        fs::create_dir(&original).unwrap();
+        let fd = create_file_at(&dir, c"temp").unwrap();
+        write_all(fd.raw(), b"data").unwrap();
+        rename_at(&dir, c"temp", c"file", false).unwrap();
+        assert_eq!(fs::read(moved.join("file")).unwrap(), b"data");
+        assert!(!original.join("file").exists());
+        assert_eq!(create_file_at(&dir, c"file").unwrap_err(), Errno::EEXIST);
+        let fd2 = create_file_at(&dir, c"temp").unwrap();
+        assert_eq!(rename_at(&dir, c"temp", c"file", false), Err(Errno::EEXIST));
+        drop(fd2);
+        drop(fd);
+        fs::remove_dir_all(&base).unwrap();
+    }
 }

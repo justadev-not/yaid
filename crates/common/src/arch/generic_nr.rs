@@ -2,6 +2,7 @@
 pub const READ: usize = 63;
 pub const CONNECT: usize = 203;
 pub const LISTEN: usize = 201;
+pub const GETSOCKNAME: usize = 204;
 pub const GETSOCKOPT: usize = 209;
 pub const ACCEPT4: usize = 242;
 pub const UNLINKAT: usize = 35;

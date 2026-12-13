@@ -73,7 +73,7 @@ impl Manager<'_> {
             let group = slot.group.as_ref().map(|g| &g.dir);
             #[cfg(not(feature = "cgroups"))]
             let group = None;
-            match process::launch(self.config, &command, self.serial, now, group) {
+            match process::launch(self.config, &command, group) {
                 Ok(p) => {
                     let registration = Self::register(epoll, &p, slot);
                     slot.process = Some(p);

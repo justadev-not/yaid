@@ -540,9 +540,13 @@ fn wait_child(kind: usize, id: usize, flags: usize) -> Result<Option<ChildExit>>
 }
 
 pub fn sleep_briefly() {
+    sleep_ms(100);
+}
+
+pub fn sleep_ms(milliseconds: u32) {
     let request = Timespec {
-        sec: 0,
-        nsec: 100_000_000,
+        sec: i64::from(milliseconds / 1000),
+        nsec: i64::from(milliseconds % 1000) * 1_000_000,
     };
     // SAFETY: request points to a valid timespec; remainder is not requested.
     let _ = unsafe {
@@ -927,37 +931,48 @@ pub fn exec<const A: usize, const E: usize>(
     .map(|_| ())
 }
 
-pub fn notify_socket(path: &CStr) -> Result<Fd> {
-    if path.to_bytes_with_nul().len() > 108 {
-        return Err(Errno::EINVAL);
-    }
-    // SAFETY: AF_UNIX, SOCK_DGRAM, nonblocking and close-on-exec flags.
+/// Bind a readiness socket to a kernel-allocated abstract address. Linux
+/// autobind (a sockaddr containing only AF_UNIX) returns five hex digits.
+/// The returned name uses the conventional '@' spelling for NOTIFY_SOCKET.
+pub fn notify_socket() -> Result<(Fd, [u8; 7])> {
     let fd =
         Fd::from_result(unsafe { call(nr::SOCKET, [1, 2 | O_NONBLOCK | O_CLOEXEC, 0, 0, 0, 0]) })?;
+    let family = 1u16;
     let one = 1i32;
     let mut address = [0u8; 110];
-    address[..2].copy_from_slice(&1u16.to_ne_bytes());
-    let n = if path.to_bytes().first() == Some(&b'@') {
-        let bytes = path.to_bytes();
-        address[3..2 + bytes.len()].copy_from_slice(&bytes[1..]);
-        bytes.len()
-    } else {
-        let bytes = path.to_bytes_with_nul();
-        address[2..2 + bytes.len()].copy_from_slice(bytes);
-        bytes.len()
-    };
-    // SAFETY: valid option value and sockaddr_un with exact length.
+    let mut length = address.len() as u32;
+    // SAFETY: all socket arguments point to correctly sized live storage.
     unsafe {
         decode(call(
             nr::BIND,
-            [fd.raw() as usize, address.as_ptr() as usize, n + 2, 0, 0, 0],
+            [fd.raw() as usize, &family as *const _ as usize, 2, 0, 0, 0],
         ))?;
         decode(call(
             nr::SETSOCKOPT,
             [fd.raw() as usize, 1, 16, &one as *const _ as usize, 4, 0],
         ))?;
+        decode(call(
+            nr::GETSOCKNAME,
+            [
+                fd.raw() as usize,
+                address.as_mut_ptr() as usize,
+                &mut length as *mut _ as usize,
+                0,
+                0,
+                0,
+            ],
+        ))?;
     }
-    Ok(fd)
+    if length != 8
+        || address[..2] != family.to_ne_bytes()
+        || address[2] != 0
+        || !address[3..8].iter().all(u8::is_ascii_hexdigit)
+    {
+        return Err(Errno::EIO);
+    }
+    let mut name = *b"@00000\0";
+    name[1..6].copy_from_slice(&address[3..8]);
+    Ok((fd, name))
 }
 
 /// Datagram credentials are supplied by the kernel for each message. Reject
@@ -1210,20 +1225,17 @@ mod host_tests {
     #[test]
     fn notification_credentials_and_rights() {
         extern crate std;
-        use std::{
-            ffi::CString,
-            os::{
-                fd::AsRawFd,
-                linux::net::SocketAddrExt,
-                unix::net::{SocketAddr, UnixDatagram},
-            },
+        use std::os::{
+            fd::AsRawFd,
+            linux::net::SocketAddrExt,
+            unix::net::{SocketAddr, UnixDatagram},
         };
-        let name = std::format!("yaid-host-test-{}", getpid());
-        let address = CString::new(std::format!("@{name}")).unwrap();
-        let receiver = notify_socket(&address).unwrap();
+        let (receiver, name) = notify_socket().unwrap();
+        let (_other, other_name) = notify_socket().unwrap();
+        assert_ne!(name, other_name);
         let sender = UnixDatagram::unbound().unwrap();
         sender
-            .connect_addr(&SocketAddr::from_abstract_name(name.as_bytes()).unwrap())
+            .connect_addr(&SocketAddr::from_abstract_name(&name[1..6]).unwrap())
             .unwrap();
         let mut bytes = [0; 32];
         sender.send(b"READY=1").unwrap();

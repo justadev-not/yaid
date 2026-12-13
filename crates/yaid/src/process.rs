@@ -20,13 +20,7 @@ pub struct Process {
     pub diagnostic: Option<Fd>,
 }
 
-pub fn launch(
-    config: &Config,
-    s: &Service,
-    serial: u64,
-    now: u64,
-    group: Option<&Fd>,
-) -> Result<Process> {
+pub fn launch(config: &Config, s: &Service, group: Option<&Fd>) -> Result<Process> {
     let (reader, writer) = syscall::pipe()?;
     // Reserve the exec error channel if the requested inherited descriptor collides.
     let writer = if writer.raw() == i32::from(s.ready_fd) {
@@ -46,22 +40,17 @@ pub fn launch(
     } else {
         (None, None)
     };
-    let mut address = TextBuffer::<100>::new();
-    let _ = write!(address, "@yaid.notify.{now}.{serial}\0");
-    let addr = CStr::from_bytes_with_nul(address.as_bytes()).map_err(|_| Errno::EINVAL)?;
+    const PREFIX: &[u8] = b"NOTIFY_SOCKET=";
+    let mut env_address = [0u8; PREFIX.len() + 7];
+    env_address[..PREFIX.len()].copy_from_slice(PREFIX);
     let notify = if s.kind == Kind::Notify && s.ready_fd == 0 {
-        Some(syscall::notify_socket(addr)?)
+        let (fd, name) = syscall::notify_socket()?;
+        env_address[PREFIX.len()..].copy_from_slice(&name);
+        Some(fd)
     } else {
         None
     };
-    let mut env_address = TextBuffer::<120>::new();
-    let _ = write!(
-        env_address,
-        "NOTIFY_SOCKET={}\0",
-        addr.to_str().map_err(|_| Errno::EINVAL)?
-    );
-    let notify_env =
-        CStr::from_bytes_with_nul(env_address.as_bytes()).map_err(|_| Errno::EINVAL)?;
+    let notify_env = CStr::from_bytes_until_nul(&env_address).map_err(|_| Errno::EINVAL)?;
     let path = config.cstr(s.exec);
     let cwd = if config.cstr(s.cwd).is_empty() {
         c"/"

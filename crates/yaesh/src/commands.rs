@@ -6,12 +6,51 @@ use yaid_common::{
     admin,
     fixed::TextBuffer,
     protocol as p,
-    syscall::{self, Errno, Result},
+    syscall::{self, Errno, Fd, Result},
 };
+fn open_parent(path: &CStr) -> Result<(Fd, &CStr)> {
+    let bytes = path.to_bytes();
+    let slash = bytes.iter().rposition(|&b| b == b'/');
+    let leaf = slash.map_or(0, |i| i + 1);
+    let name =
+        CStr::from_bytes_with_nul(&path.to_bytes_with_nul()[leaf..]).map_err(|_| Errno::EINVAL)?;
+    if matches!(name.to_bytes(), b"" | b"." | b"..") {
+        return Err(Errno::EINVAL);
+    }
+    let directory = match slash {
+        Some(0) => &b"/"[..],
+        Some(i) => &bytes[..i],
+        None => &b"."[..],
+    };
+    let mut parent = [0; LINE + 1];
+    if directory.len() >= parent.len() {
+        return Err(Errno::EINVAL);
+    }
+    parent[..directory.len()].copy_from_slice(directory);
+    let parent =
+        CStr::from_bytes_with_nul(&parent[..directory.len() + 1]).map_err(|_| Errno::EINVAL)?;
+    Ok((
+        syscall::open(parent, O_RDONLY | O_DIRECTORY | O_CLOEXEC)?,
+        name,
+    ))
+}
+fn check_name(parent: &Fd, name: &CStr, expected: &Fd) -> Result<()> {
+    let actual = syscall::open_at(parent, name, O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW)?;
+    if syscall::file_identity(expected)? != syscall::file_identity(&actual)? {
+        return Err(Errno(116));
+    }
+    Ok(())
+}
+fn remove_owned(parent: &Fd, name: &CStr, fd: &Fd) {
+    if check_name(parent, name, fd).is_ok() {
+        let _ = syscall::unlink_at(parent, name, false);
+    }
+}
 fn copy(src: &CStr, dst: &CStr) -> Result<()> {
     let from = syscall::open(src, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK)?;
     syscall::regular_file(&from, false)?;
-    let to = syscall::create_file(dst, true)?;
+    let (parent, name) = open_parent(dst)?;
+    let to = syscall::create_file_at(&parent, name)?;
     let mut b = [0; 4096];
     let result = (|| {
         loop {
@@ -27,46 +66,42 @@ fn copy(src: &CStr, dst: &CStr) -> Result<()> {
         }
     })();
     if result.is_err() {
-        let _ = syscall::unlink(dst, false);
+        remove_owned(&parent, name, &to);
     }
     result
 }
 // Replace a regular file only after the complete replacement was written.
 // A same-directory temporary file makes rename atomic on the local filesystem.
 fn write_file(path: &CStr, text: &[u8]) -> Result<()> {
-    let meta = match syscall::open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW) {
-        Ok(fd) => Some(syscall::regular_metadata(&fd)?),
+    let (parent, name) = open_parent(path)?;
+    let old = match syscall::open_at(
+        &parent,
+        name,
+        O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW,
+    ) {
+        Ok(fd) => Some((syscall::regular_metadata(&fd)?, fd)),
         Err(Errno::ENOENT) => None,
         Err(e) => return Err(e),
     };
-    let name = path.to_str().map_err(|_| Errno::EINVAL)?;
-    let mut parent = TextBuffer::<LINE>::new();
-    let directory = match name.rsplit_once('/') {
-        Some(("", _)) => "/",
-        Some((dir, _)) => dir,
-        None => ".",
-    };
-    let _ = write!(parent, "{directory}\0");
-    let parent = CStr::from_bytes_with_nul(parent.as_bytes()).map_err(|_| Errno::EINVAL)?;
-    let parent = syscall::open(parent, O_RDONLY | O_DIRECTORY | O_CLOEXEC)?;
-    let mut tmp = TextBuffer::<LINE>::new();
-    let _ = write!(tmp, "{name}.yaesh.{}\0", syscall::getpid());
-    if tmp.truncated() {
-        return Err(Errno::EINVAL);
-    }
+    let mut tmp = TextBuffer::<64>::new();
+    let _ = write!(tmp, ".yaesh.{}.tmp\0", syscall::getpid());
     let temp = CStr::from_bytes_with_nul(tmp.as_bytes()).map_err(|_| Errno::EINVAL)?;
-    let fd = syscall::create_file(temp, true)?;
+    let fd = syscall::create_file_at(&parent, temp)?;
     let result = (|| {
         syscall::write_all(fd.raw(), text)?;
         syscall::write_all(fd.raw(), b"\n")?;
-        if let Some((uid, gid, mode)) = meta {
-            syscall::set_file_metadata(&fd, uid, gid, mode)?;
+        if let Some(((uid, gid, mode), _)) = &old {
+            syscall::set_file_metadata(&fd, *uid, *gid, *mode)?;
         }
         syscall::fsync(&fd)?;
-        syscall::rename(temp, path)
+        check_name(&parent, temp, &fd)?;
+        if let Some((_, original)) = &old {
+            check_name(&parent, name, original)?;
+        }
+        syscall::rename_at(&parent, temp, name, old.is_some())
     })();
     if result.is_err() {
-        let _ = syscall::unlink(temp, false);
+        remove_owned(&parent, temp, &fd);
         return result;
     }
     // Rename is already committed. An error here means durability is uncertain.
