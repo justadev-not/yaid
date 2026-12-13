@@ -251,8 +251,8 @@ pub fn adopt(
     let _ = write!(path, "/proc/{pid}/stat\0");
     let path = CStr::from_bytes_with_nul(path.as_bytes()).map_err(|_| Errno::EINVAL)?;
     let mut data = [0u8; 4096];
-    let stat = config::read_file(path, &mut data, false)?;
-    let mut fields = yaid_common::kernel_records::proc_stat_fields(stat.as_bytes())?;
+    let stat = syscall::read_file_bytes(path, &mut data)?;
+    let mut fields = yaid_common::kernel_records::proc_stat_fields(stat)?;
     let state = fields.next().ok_or(Errno::EINVAL)?;
     let parent = fields
         .next()

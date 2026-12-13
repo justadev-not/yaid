@@ -236,25 +236,24 @@ fn contains_pid(mount: &Fd, dir: &Fd, pid: i32) -> Result<bool> {
     let mut p = TextBuffer::<64>::new();
     let _ = write!(p, "/proc/{pid}/cgroup\0");
     let mut b = [0; 4096];
-    let text = crate::config::read_file(
+    let bytes = syscall::read_file_bytes(
         CStr::from_bytes_with_nul(p.as_bytes()).map_err(|_| Errno::EINVAL)?,
         &mut b,
-        false,
     )?;
-    let Some(relative) = text
-        .lines()
-        .find_map(|line| line.strip_prefix("0::/").filter(|p| !p.is_empty()))
+    let Some(relative) = bytes
+        .split(|&byte| byte == b'\n')
+        .find_map(|line| line.strip_prefix(b"0::/").filter(|p| !p.is_empty()))
     else {
         return Ok(false);
     };
-    let mut name = TextBuffer::<4096>::new();
-    let _ = write!(name, "{relative}\0");
-    if name.truncated() {
+    let mut name = [0; 4096];
+    if relative.len() >= name.len() {
         return Err(Errno::EINVAL);
     }
+    name[..relative.len()].copy_from_slice(relative);
     let current = syscall::open_beneath(
         mount,
-        CStr::from_bytes_with_nul(name.as_bytes()).map_err(|_| Errno::EINVAL)?,
+        CStr::from_bytes_with_nul(&name[..relative.len() + 1]).map_err(|_| Errno::EINVAL)?,
         true,
     )?;
     let a = syscall::file_identity(dir)?;
@@ -349,7 +348,7 @@ fn terminate_tree(
     }
 }
 /// Return the next child directory, ignoring pseudo-files. No pathname escape.
-fn next_child(dir: &Fd, budget: &mut usize) -> Result<Option<TextBuffer<256>>> {
+fn next_child(dir: &Fd, budget: &mut usize) -> Result<Option<[u8; 256]>> {
     syscall::rewind(dir)?;
     let mut bytes = [0u8; 4096];
     loop {
@@ -369,12 +368,12 @@ fn next_child(dir: &Fd, budget: &mut usize) -> Result<Option<TextBuffer<256>>> {
             {
                 continue;
             }
-            let mut out = TextBuffer::new();
-            let name = name.to_str().map_err(|_| Errno::EINVAL)?;
-            let _ = write!(out, "{name}\0");
-            if out.truncated() {
+            let mut out = [0; 256];
+            let bytes = name.to_bytes_with_nul();
+            if bytes.len() > out.len() {
                 return Err(Errno::EINVAL);
             }
+            out[..bytes.len()].copy_from_slice(bytes);
             return Ok(Some(out));
         }
     }
@@ -382,7 +381,7 @@ fn next_child(dir: &Fd, budget: &mut usize) -> Result<Option<TextBuffer<256>>> {
 fn prune_empty(root: &Fd) -> Result<bool> {
     const DEPTH: usize = crate::limits::CGROUP_DEPTH;
     let mut dirs: [Option<Fd>; DEPTH] = [const { None }; DEPTH];
-    let mut names: [TextBuffer<256>; DEPTH] = core::array::from_fn(|_| TextBuffer::new());
+    let mut names = [[0u8; 256]; DEPTH];
     let mut depth = 0;
     let mut budget = crate::limits::CGROUP_SCAN_BUDGET;
     loop {
@@ -396,7 +395,7 @@ fn prune_empty(root: &Fd) -> Result<bool> {
                 if depth == DEPTH {
                     return Ok(false);
                 }
-                let c = CStr::from_bytes_with_nul(name.as_bytes()).map_err(|_| Errno::EINVAL)?;
+                let c = CStr::from_bytes_until_nul(&name).map_err(|_| Errno::EINVAL)?;
                 match syscall::open_at(parent, c, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW) {
                     Ok(fd) => {
                         dirs[depth] = Some(fd);
@@ -416,8 +415,7 @@ fn prune_empty(root: &Fd) -> Result<bool> {
                 } else {
                     dirs[depth - 1].as_ref().ok_or(Errno::EIO)?
                 };
-                let c = CStr::from_bytes_with_nul(names[depth].as_bytes())
-                    .map_err(|_| Errno::EINVAL)?;
+                let c = CStr::from_bytes_until_nul(&names[depth]).map_err(|_| Errno::EINVAL)?;
                 // Compare identity again before removal. A concurrently populated
                 // directory cannot be rmdir'ed by the kernel.
                 match syscall::open_at(parent, c, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW) {

@@ -752,26 +752,8 @@ pub(crate) fn read_open_file<'a>(
     buffer: &'a mut [u8],
     trusted: bool,
 ) -> Result<&'a str, Errno> {
-    syscall::regular_file(fd, trusted)?;
-    let mut used = 0;
-    loop {
-        if used == buffer.len() {
-            let mut extra = [0u8; 1];
-            match syscall::read(fd, &mut extra) {
-                Ok(0) => break,
-                Ok(_) => return Err(Errno(27)),
-                Err(Errno::EINTR) => continue,
-                Err(e) => return Err(e),
-            }
-        }
-        match syscall::read(fd, &mut buffer[used..]) {
-            Ok(0) => break,
-            Ok(n) => used += n,
-            Err(Errno::EINTR) => continue,
-            Err(e) => return Err(e),
-        }
-    }
-    let text = str::from_utf8(&buffer[..used]).map_err(|_| Errno::EINVAL)?;
+    let bytes = syscall::read_regular_bytes(fd, buffer, trusted)?;
+    let text = str::from_utf8(bytes).map_err(|_| Errno::EINVAL)?;
     if text.as_bytes().contains(&0) {
         return Err(Errno::EINVAL);
     }

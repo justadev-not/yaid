@@ -55,3 +55,50 @@ pub unsafe fn close_worker_except(keep: &Fd) -> Result<()> {
     }
     decode(unsafe { call(nr::CLOSE_RANGE, [fd + 1, u32::MAX as usize, 0, 0, 0, 0]) }).map(|_| ())
 }
+
+/// Read a bounded regular or procfs file. An exact fit is accepted only at EOF.
+/// Kernel records are bytes, not necessarily UTF-8.
+pub fn read_regular_bytes<'a>(fd: &Fd, buffer: &'a mut [u8], trusted: bool) -> Result<&'a [u8]> {
+    regular_file(fd, trusted)?;
+    let mut used = 0;
+    loop {
+        if used == buffer.len() {
+            let mut extra = [0u8; 1];
+            match read(fd, &mut extra) {
+                Ok(0) => break,
+                Ok(_) => return Err(Errno(27)),
+                Err(Errno::EINTR) => continue,
+                Err(e) => return Err(e),
+            }
+        }
+        match read(fd, &mut buffer[used..]) {
+            Ok(0) => break,
+            Ok(n) => used += n,
+            Err(Errno::EINTR) => continue,
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(&buffer[..used])
+}
+
+pub fn read_file_bytes<'a>(path: &CStr, buffer: &'a mut [u8]) -> Result<&'a [u8]> {
+    let fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK)?;
+    read_regular_bytes(&fd, buffer, false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn bounded_binary_read() {
+        let fd = memory_file().unwrap();
+        write_all(fd.raw(), b"a\xff\0").unwrap();
+        rewind(&fd).unwrap();
+        assert_eq!(
+            read_regular_bytes(&fd, &mut [0; 3], false).unwrap(),
+            b"a\xff\0"
+        );
+        rewind(&fd).unwrap();
+        assert_eq!(read_regular_bytes(&fd, &mut [0; 2], false), Err(Errno(27)));
+    }
+}

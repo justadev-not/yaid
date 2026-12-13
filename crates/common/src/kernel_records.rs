@@ -67,7 +67,7 @@ mod tests {
     }
     #[test]
     fn proc_comm_can_contain_parentheses() {
-        let mut fields = proc_stat_fields(b"123 (one ) two) S 1 2 3").unwrap();
+        let mut fields = proc_stat_fields(b"123 (one ) \xff two) S 1 2 3").unwrap();
         assert_eq!(fields.next(), Some(b"S".as_slice()));
         assert_eq!(fields.nth(2), Some(b"3".as_slice()));
         assert!(proc_stat_fields(b"broken").is_err());
