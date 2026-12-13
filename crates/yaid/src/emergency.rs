@@ -18,16 +18,14 @@ static SHELL_LAUNCHED: AtomicBool = AtomicBool::new(false);
 #[cfg(feature = "emergency-shell")]
 pub fn configure() {
     let mut buf = [0; 4096];
-    if let Ok(fd) = syscall::open(c"/proc/cmdline", O_RDONLY | O_CLOEXEC) {
-        if let Ok(n) = syscall::read(&fd, &mut buf) {
-            if n < buf.len()
-                && buf[..n]
-                    .split(|b| b.is_ascii_whitespace())
-                    .any(|x| x == b"yaid.emergency_shell=1")
-            {
-                TRUSTED_CONSOLE.store(true, Ordering::Relaxed);
-            }
-        }
+    if let Ok(fd) = syscall::open(c"/proc/cmdline", O_RDONLY | O_CLOEXEC)
+        && let Ok(n) = syscall::read(&fd, &mut buf)
+        && n < buf.len()
+        && buf[..n]
+            .split(|b| b.is_ascii_whitespace())
+            .any(|x| x == b"yaid.emergency_shell=1")
+    {
+        TRUSTED_CONSOLE.store(true, Ordering::Relaxed);
     }
 }
 #[cfg(feature = "emergency-shell")]

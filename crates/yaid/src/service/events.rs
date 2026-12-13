@@ -46,7 +46,8 @@ impl Manager<'_> {
                 }
                 slot.cleanup_after = 0;
             }
-            _ => {}
+            #[cfg(feature = "cgroups")]
+            EventSource::Group => {}
         }
         false
     }

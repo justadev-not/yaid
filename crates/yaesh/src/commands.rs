@@ -144,15 +144,14 @@ fn list(path: &CStr, processes: bool) -> Result<()> {
                 let mut p = TextBuffer::<64>::new();
                 let _ = write!(p, "/proc/{pid}/comm\0");
                 let mut data = [0; 256];
-                if let Ok(path) = CStr::from_bytes_with_nul(p.as_bytes()) {
-                    if let Ok(f) = syscall::open(path, O_RDONLY | O_CLOEXEC) {
-                        if let Ok(k) = syscall::read(&f, &mut data) {
-                            safe_print(name);
-                            say(b" ");
-                            safe_print(data[..k].strip_suffix(b"\n").unwrap_or(&data[..k]));
-                            say(b"\n");
-                        }
-                    }
+                if let Ok(path) = CStr::from_bytes_with_nul(p.as_bytes())
+                    && let Ok(f) = syscall::open(path, O_RDONLY | O_CLOEXEC)
+                    && let Ok(k) = syscall::read(&f, &mut data)
+                {
+                    safe_print(name);
+                    say(b" ");
+                    safe_print(data[..k].strip_suffix(b"\n").unwrap_or(&data[..k]));
+                    say(b"\n");
                 }
             } else {
                 safe_print(name);

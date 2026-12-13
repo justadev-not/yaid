@@ -40,12 +40,12 @@ impl Graph {
                 if d.relation == Relation::After {
                     continue;
                 }
-                if let Some(id) = d.id {
-                    if !g.selected[id] {
-                        g.selected[id] = true;
-                        stack[count] = id;
-                        count += 1;
-                    }
+                if let Some(id) = d.id
+                    && !g.selected[id]
+                {
+                    g.selected[id] = true;
+                    stack[count] = id;
+                    count += 1;
                 }
             }
         }

@@ -30,46 +30,47 @@ impl Manager<'_> {
             #[cfg(feature = "cgroups")]
             let slot = &mut self.slots[id];
             #[cfg(feature = "cgroups")]
-            if slot.process.is_none() && slot.cleanup_after <= now && cleanup_budget > 0 {
-                if let Some(group) = &slot.group {
-                    cleanup_budget -= 1;
-                    // Read the event file to acknowledge kernel change notifications.
-                    if let Some(fd) = &slot.group_event {
-                        if crate::cgroup::ack_events(fd).is_err() {
-                            slot.watch_failed = true;
-                            process::close_registered(epoll, &mut slot.group_event);
-                        }
+            if slot.process.is_none()
+                && slot.cleanup_after <= now
+                && cleanup_budget > 0
+                && let Some(group) = &slot.group
+            {
+                cleanup_budget -= 1;
+                // Read the event file to acknowledge kernel change notifications.
+                if let Some(fd) = &slot.group_event
+                    && crate::cgroup::ack_events(fd).is_err()
+                {
+                    slot.watch_failed = true;
+                    process::close_registered(epoll, &mut slot.group_event);
+                }
+                match group.retire() {
+                    Ok(true) => {
+                        slot.group = None;
+                        process::close_registered(epoll, &mut slot.group_event);
+                        slot.cleanup_error = false;
+                        slot.watch_failed = false;
                     }
-                    match group.retire() {
-                        Ok(true) => {
-                            slot.group = None;
-                            process::close_registered(epoll, &mut slot.group_event);
-                            slot.cleanup_error = false;
-                            slot.watch_failed = false;
-                        }
-                        result => {
-                            if let Err(e) = result {
-                                if !slot.cleanup_error {
-                                    log.warn(format_args!(
-                                        "{}: cgroup retirement: {e}",
-                                        self.config.name(id)
-                                    ));
-                                }
-                                slot.cleanup_error = true;
+                    result => {
+                        if let Err(e) = result {
+                            if !slot.cleanup_error {
+                                log.warn(format_args!(
+                                    "{}: cgroup retirement: {e}",
+                                    self.config.name(id)
+                                ));
                             }
-                            if slot.group_event.is_none() && !slot.watch_failed {
-                                if let Ok(fd) = group.watch(epoll, slot.token(EventSource::Group).0)
-                                {
-                                    slot.group_event = Some(fd);
-                                }
-                            }
-                            slot.cleanup_after =
-                                now.saturating_add(if slot.group_event.is_some() {
-                                    limits::CGROUP_WATCH_FALLBACK_MS
-                                } else {
-                                    limits::CGROUP_RETRY_MS
-                                });
+                            slot.cleanup_error = true;
                         }
+                        if slot.group_event.is_none()
+                            && !slot.watch_failed
+                            && let Ok(fd) = group.watch(epoll, slot.token(EventSource::Group).0)
+                        {
+                            slot.group_event = Some(fd);
+                        }
+                        slot.cleanup_after = now.saturating_add(if slot.group_event.is_some() {
+                            limits::CGROUP_WATCH_FALLBACK_MS
+                        } else {
+                            limits::CGROUP_RETRY_MS
+                        });
                     }
                 }
             }
@@ -124,10 +125,10 @@ impl Manager<'_> {
                         }
                     }
                     #[cfg(feature = "cgroups")]
-                    if let Some(group) = &slot.group {
-                        if let Err(e) = group.kill() {
-                            log.error(format_args!("{}: cgroup kill: {e}", self.config.name(id)));
-                        }
+                    if let Some(group) = &slot.group
+                        && let Err(e) = group.kill()
+                    {
+                        log.error(format_args!("{}: cgroup kill: {e}", self.config.name(id)));
                     }
                     slot.stop_phase = slot.stop_phase.escalate();
                     slot.deadline = now.saturating_add(limits::KILL_REPORT_MS);
@@ -294,12 +295,11 @@ impl Manager<'_> {
             .reload
             .as_ref()
             .is_some_and(|r| !r.cancelled && now >= r.deadline)
+            && let Some(worker) = &mut self.reload
         {
-            if let Some(worker) = &mut self.reload {
-                worker.cancelled = true;
-                let _ = syscall::pidfd_signal(&worker.pidfd, SIGKILL);
-                log.error(format_args!("Configuration reload timed out"));
-            }
+            worker.cancelled = true;
+            let _ = syscall::pidfd_signal(&worker.pidfd, SIGKILL);
+            log.error(format_args!("Configuration reload timed out"));
         }
         let mut nearest = self
             .reload

@@ -120,22 +120,22 @@ impl Manager<'_> {
         if let Some(p) = &mut slot.process {
             process::close_registered(epoll, &mut p.exec);
             process::close_registered(epoll, &mut p.notify);
-            if let Err(e) = syscall::pidfd_signal(&p.pidfd, self.config.services[id].stop_signal) {
-                if e != Errno::ESRCH {
-                    log.error(format_args!("{}: stop signal: {e}", self.config.name(id)));
-                }
+            if let Err(e) = syscall::pidfd_signal(&p.pidfd, self.config.services[id].stop_signal)
+                && e != Errno::ESRCH
+            {
+                log.error(format_args!("{}: stop signal: {e}", self.config.name(id)));
             }
             #[cfg(feature = "cgroups")]
-            if let Some(g) = &slot.group {
-                if let Err(e) = g.terminate(
+            if let Some(g) = &slot.group
+                && let Err(e) = g.terminate(
                     slot.process.as_ref().map(|p| p.pid),
                     self.config.services[id].stop_signal,
-                ) {
-                    log.warn(format_args!(
-                        "{}: cgroup stop signal: {e}",
-                        self.config.name(id)
-                    ));
-                }
+                )
+            {
+                log.warn(format_args!(
+                    "{}: cgroup stop signal: {e}",
+                    self.config.name(id)
+                ));
             }
             slot.state = State::Stopping;
             slot.deadline = now.saturating_add(self.config.services[id].stop_timeout);
@@ -143,10 +143,10 @@ impl Manager<'_> {
             log.info(format_args!("Stopping {}", self.config.name(id)));
         } else {
             #[cfg(feature = "cgroups")]
-            if let Some(g) = &slot.group {
-                if let Err(e) = g.kill() {
-                    log.error(format_args!("{}: cgroup kill: {e}", self.config.name(id)));
-                }
+            if let Some(g) = &slot.group
+                && let Err(e) = g.kill()
+            {
+                log.error(format_args!("{}: cgroup kill: {e}", self.config.name(id)));
             }
             slot.completion = Completion::None;
             slot.state = if restart {
@@ -255,10 +255,11 @@ impl Manager<'_> {
                 any = true;
             }
         }
-        if !any && !waiting {
-            if let Some(i) = (0..self.config.count).find(|&i| self.live(i)) {
-                candidates[i] = true;
-            }
+        if !any
+            && !waiting
+            && let Some(i) = (0..self.config.count).find(|&i| self.live(i))
+        {
+            candidates[i] = true;
         }
         let mut count = 0;
         for (i, stop) in candidates[..self.config.count].iter().enumerate() {
@@ -301,13 +302,13 @@ impl Manager<'_> {
                 let _ = syscall::pidfd_signal(&p.pidfd, SIGKILL);
             }
             #[cfg(feature = "cgroups")]
-            if let Some(g) = &slot.group {
-                if let Err(e) = g.kill() {
-                    log.warn(format_args!(
-                        "{}: final cgroup kill: {e}",
-                        self.config.name(id)
-                    ));
-                }
+            if let Some(g) = &slot.group
+                && let Err(e) = g.kill()
+            {
+                log.warn(format_args!(
+                    "{}: final cgroup kill: {e}",
+                    self.config.name(id)
+                ));
             }
         }
         let _ = log;

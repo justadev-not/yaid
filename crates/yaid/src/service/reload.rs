@@ -83,13 +83,12 @@ impl Manager<'_> {
         // descriptors once, matching by name rather than configuration index.
         for i in 0..self.config.count {
             let slot = core::mem::replace(&mut self.slots[i], Slot::EMPTY);
-            if let Some(j) = self.staging.find(self.config.name(i)) {
-                if crate::config::equivalent(self.config, i, self.staging, j)
+            if let Some(j) = self.staging.find(self.config.name(i))
+                && (crate::config::equivalent(self.config, i, self.staging, j)
                     || (self.config.services[i].kind == Kind::Target
-                        && self.staging.services[j].kind == Kind::Target)
-                {
-                    self.staging_slots[j] = slot;
-                }
+                        && self.staging.services[j].kind == Kind::Target))
+            {
+                self.staging_slots[j] = slot;
             }
         }
         core::mem::swap(&mut self.config, &mut self.staging);
@@ -107,15 +106,15 @@ impl Manager<'_> {
             if !self.config.cgroups {
                 self.cgroups = false;
             }
-            if let Some(ro) = self.config.root_remount.readonly() {
-                if let Err(e) = syscall::remount_root(ro) {
-                    log.warn(format_args!("Remounting root: {e}"));
-                }
+            if let Some(ro) = self.config.root_remount.readonly()
+                && let Err(e) = syscall::remount_root(ro)
+            {
+                log.warn(format_args!("Remounting root: {e}"));
             }
-            if !self.config.text(self.config.hostname).is_empty() {
-                if let Err(e) = syscall::set_hostname(self.config.text(self.config.hostname)) {
-                    log.warn(format_args!("Setting hostname: {e}"));
-                }
+            if !self.config.text(self.config.hostname).is_empty()
+                && let Err(e) = syscall::set_hostname(self.config.text(self.config.hostname))
+            {
+                log.warn(format_args!("Setting hostname: {e}"));
             }
             for i in 0..self.config.count {
                 if self.graph.selected[i] && self.slots[i].state == State::Active {

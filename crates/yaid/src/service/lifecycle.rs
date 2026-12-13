@@ -104,22 +104,22 @@ impl Manager<'_> {
         if let Some(p) = &slot.process {
             // Startup failure: terminate the known process and wait for its
             // reap before recycling the slot or launching another instance.
-            if let Err(e) = syscall::pidfd_signal(&p.pidfd, self.config.services[id].stop_signal) {
-                if e != Errno::ESRCH {
-                    log.error(format_args!("{}: stop signal: {e}", self.config.name(id)));
-                }
+            if let Err(e) = syscall::pidfd_signal(&p.pidfd, self.config.services[id].stop_signal)
+                && e != Errno::ESRCH
+            {
+                log.error(format_args!("{}: stop signal: {e}", self.config.name(id)));
             }
             #[cfg(feature = "cgroups")]
-            if let Some(g) = &slot.group {
-                if let Err(e) = g.terminate(
+            if let Some(g) = &slot.group
+                && let Err(e) = g.terminate(
                     slot.process.as_ref().map(|p| p.pid),
                     self.config.services[id].stop_signal,
-                ) {
-                    log.warn(format_args!(
-                        "{}: cgroup stop signal: {e}",
-                        self.config.name(id)
-                    ));
-                }
+                )
+            {
+                log.warn(format_args!(
+                    "{}: cgroup stop signal: {e}",
+                    self.config.name(id)
+                ));
             }
             slot.state = State::Stopping;
             slot.deadline = now.saturating_add(s.stop_timeout);
@@ -407,13 +407,13 @@ impl Manager<'_> {
             slot.stop_phase = StopPhase::None;
             slot.drop_process(epoll);
             #[cfg(feature = "cgroups")]
-            if let Some(g) = &slot.group {
-                if let Err(e) = g.kill() {
-                    log.warn(format_args!(
-                        "{}: stop cgroup cleanup: {e}",
-                        self.config.name(id)
-                    ));
-                }
+            if let Some(g) = &slot.group
+                && let Err(e) = g.kill()
+            {
+                log.warn(format_args!(
+                    "{}: stop cgroup cleanup: {e}",
+                    self.config.name(id)
+                ));
             }
             if succeeded {
                 log.info(format_args!("Stopped {}", self.config.name(id)));

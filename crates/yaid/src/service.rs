@@ -266,8 +266,9 @@ type SlotStorage =
 static SLOTS: SlotStorage = SlotStorage::new(core::mem::MaybeUninit::uninit());
 static STAGED_SLOTS: SlotStorage = SlotStorage::new(core::mem::MaybeUninit::uninit());
 
-fn initialize_slots(storage: &'static SlotStorage) -> &'static mut [Slot; limits::SERVICES] {
-    let storage = storage.try_claim().expect("slot storage already claimed");
+fn initialize_slots(
+    storage: &'static mut core::mem::MaybeUninit<[Slot; limits::SERVICES]>,
+) -> &'static mut [Slot; limits::SERVICES] {
     let ptr = storage.as_mut_ptr().cast::<Slot>();
     for i in 0..limits::SERVICES {
         // SAFETY: the claim is exclusive and all elements are initialized in place.
@@ -317,8 +318,12 @@ impl<'a> Manager<'a> {
         root: Option<usize>,
         log: &Logger,
     ) -> Self {
-        let slots = initialize_slots(&SLOTS);
-        let staging_slots = initialize_slots(&STAGED_SLOTS);
+        let slots = initialize_slots(SLOTS.try_claim().expect("slot storage already claimed"));
+        let staging_slots = initialize_slots(
+            STAGED_SLOTS
+                .try_claim()
+                .expect("staging slots already claimed"),
+        );
         let graph = root.map_or_else(Graph::empty, |id| Graph::build(config, id));
         #[cfg(feature = "cgroups")]
         let cgroups = crate::cgroup::initialize(log, config.cgroups);

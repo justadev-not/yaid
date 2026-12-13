@@ -108,7 +108,7 @@ impl Group {
             self.name()?,
             O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC,
         ) {
-            Err(e) if matches!(e, Errno::ENOENT | Errno::ENODEV) => Ok(false),
+            Err(Errno::ENOENT | Errno::ENODEV) => Ok(false),
             Err(e) => Err(e),
             Ok(current) => {
                 let a = syscall::file_identity(&self.dir)?;
@@ -129,10 +129,10 @@ impl Group {
         ) {
             Ok(fd) => match ack_events(&fd) {
                 Ok(()) => Ok(false),
-                Err(e) if matches!(e, Errno::ENOENT | Errno::ENODEV) => Ok(true),
+                Err(Errno::ENOENT | Errno::ENODEV) => Ok(true),
                 Err(e) => Err(e),
             },
-            Err(e) if matches!(e, Errno::ENOENT | Errno::ENODEV) => Ok(true),
+            Err(Errno::ENOENT | Errno::ENODEV) => Ok(true),
             Err(e) => Err(e),
         }
     }
@@ -206,7 +206,7 @@ impl Group {
         match syscall::unlink_at(&self.root, self.name()?, true) {
             Ok(()) => Ok(true),
             Err(Errno::ENOENT) => self.removed(),
-            Err(e) if matches!(e, Errno::EBUSY | Errno::ENOTEMPTY) => Ok(false),
+            Err(Errno::EBUSY | Errno::ENOTEMPTY) => Ok(false),
             Err(e) => Err(e),
         }
     }
@@ -290,14 +290,12 @@ fn terminate_members(
                 if let Ok(pid) = core::str::from_utf8(&number[..used])
                     .unwrap_or("")
                     .parse::<i32>()
+                    && pid > 1
+                    && skip != Some(pid)
+                    && let Ok(pfd) = syscall::pidfd_open(pid)
+                    && contains_pid(mount, dir, pid).unwrap_or(false)
                 {
-                    if pid > 1 && skip != Some(pid) {
-                        if let Ok(pfd) = syscall::pidfd_open(pid) {
-                            if contains_pid(mount, dir, pid).unwrap_or(false) {
-                                let _ = syscall::pidfd_signal(&pfd, signal);
-                            }
-                        }
-                    }
+                    let _ = syscall::pidfd_signal(&pfd, signal);
                 }
                 used = 0;
             } else if used < number.len() {
@@ -345,7 +343,7 @@ fn terminate_tree(
                 Ok(child) => {
                     terminate_tree(mount, &child, skip, signal, depth + 1, entries, tasks)?
                 }
-                Err(e) if matches!(e, Errno::ENOENT | Errno::ENODEV) => {}
+                Err(Errno::ENOENT | Errno::ENODEV) => {}
                 Err(e) => return Err(e),
             }
         }

@@ -26,14 +26,14 @@ impl Manager<'_> {
         }
         if slot.state == State::Queued {
             for d in &self.config.services[id].deps[..self.config.services[id].depc] {
-                if let Some(dep) = d.id {
-                    if matches!(
+                if let Some(dep) = d.id
+                    && matches!(
                         self.slots[dep].state,
                         State::Queued | State::Starting | State::Backoff
-                    ) {
-                        let _ = writeln!(out, "  Waiting: {}", self.config.name(dep));
-                        break;
-                    }
+                    )
+                {
+                    let _ = writeln!(out, "  Waiting: {}", self.config.name(dep));
+                    break;
                 }
             }
         }

@@ -74,11 +74,11 @@ impl EventLoop {
             let now = syscall::monotonic_ms()?;
             // A power signal from the preceding event batch takes precedence
             // over queued ordinary starts and reloads.
-            if shutdown.is_none() {
-                if let Some(action) = power.take() {
-                    shell.stop();
-                    shutdown = Some(Shutdown::begin(action, now, &mut manager, log));
-                }
+            if shutdown.is_none()
+                && let Some(action) = power.take()
+            {
+                shell.stop();
+                shutdown = Some(Shutdown::begin(action, now, &mut manager, log));
             }
             if let Some(s) = &shutdown {
                 s.freeze_if_due(now, &mut manager);
@@ -105,17 +105,17 @@ impl EventLoop {
             if let Some(c) = &mut control {
                 merge(c.tick(now, &self.epoll, &mut manager, log, &mut power));
             }
-            if shutdown.is_none() {
-                if let Some(action) = power.take() {
-                    shell.stop();
-                    shutdown = Some(Shutdown::begin(action, now, &mut manager, log));
-                }
+            if shutdown.is_none()
+                && let Some(action) = power.take()
+            {
+                shell.stop();
+                shutdown = Some(Shutdown::begin(action, now, &mut manager, log));
             }
             // Resolve all power requests before initiating a signal-driven reload.
-            if take_reload(&mut reload_requested, shutdown.is_some()) {
-                if let Err(e) = manager.reload(log) {
-                    log.warn(format_args!("Reload: {e}"));
-                }
+            if take_reload(&mut reload_requested, shutdown.is_some())
+                && let Err(e) = manager.reload(log)
+            {
+                log.warn(format_args!("Reload: {e}"));
             }
             if let Some(s) = &mut shutdown {
                 if let Some(c) = &mut control {

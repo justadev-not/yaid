@@ -121,12 +121,7 @@ impl Control {
             let fd = match syscall::accept(&self.listener) {
                 Ok(fd) => fd,
                 Err(Errno::EINTR) => continue,
-                Err(e)
-                    if matches!(
-                        e,
-                        Errno::ENFILE | Errno::EMFILE | Errno::ENOMEM | Errno::ENOBUFS
-                    ) =>
-                {
+                Err(Errno::ENFILE | Errno::EMFILE | Errno::ENOMEM | Errno::ENOBUFS) => {
                     if syscall::epoll_remove(epoll, &self.listener).is_ok() {
                         self.retry = Some(now.saturating_add(limits::IPC_RETRY_MS));
                     }
@@ -141,16 +136,16 @@ impl Control {
                 {
                     continue;
                 }
-                if let Some(slot) = self.clients.iter_mut().find(|c| c.is_none()) {
-                    if syscall::epoll_add(epoll, &fd, TOKEN).is_ok() {
-                        *slot = Some(Client {
-                            fd,
-                            uid,
-                            deadline: now.saturating_add(limits::IPC_TIMEOUT_MS),
-                            response: [0; p::MAX],
-                            response_len: 0,
-                        });
-                    }
+                if let Some(slot) = self.clients.iter_mut().find(|c| c.is_none())
+                    && syscall::epoll_add(epoll, &fd, TOKEN).is_ok()
+                {
+                    *slot = Some(Client {
+                        fd,
+                        uid,
+                        deadline: now.saturating_add(limits::IPC_TIMEOUT_MS),
+                        response: [0; p::MAX],
+                        response_len: 0,
+                    });
                 }
             }
         }
@@ -177,11 +172,13 @@ impl Control {
                         let (code, cursor, len) = dispatch(
                             &input[..n],
                             client.uid,
-                            now,
-                            manager,
-                            epoll,
-                            log,
-                            power,
+                            DispatchContext {
+                                now,
+                                manager,
+                                epoll,
+                                log,
+                                power,
+                            },
                             &mut body[p::REPLY_HEADER..],
                         );
                         body[..4].copy_from_slice(&code.to_le_bytes());
@@ -232,16 +229,26 @@ fn close_client(epoll: &Fd, slot: &mut Option<Client>) {
         let _ = syscall::epoll_remove(epoll, &c.fd);
     }
 }
+struct DispatchContext<'a, 'cfg> {
+    now: u64,
+    manager: &'a mut Manager<'cfg>,
+    epoll: &'a Fd,
+    log: &'a Logger,
+    power: &'a mut Option<Request>,
+}
 fn dispatch(
     packet: &[u8],
     uid: u32,
-    now: u64,
-    manager: &mut Manager<'_>,
-    epoll: &Fd,
-    log: &Logger,
-    power: &mut Option<Request>,
+    context: DispatchContext<'_, '_>,
     out: &mut [u8],
 ) -> (u32, u32, usize) {
+    let DispatchContext {
+        now,
+        manager,
+        epoll,
+        log,
+        power,
+    } = context;
     let error = |out: &mut [u8], msg: &str| {
         let n = msg.len().min(out.len());
         out[..n].copy_from_slice(&msg.as_bytes()[..n]);

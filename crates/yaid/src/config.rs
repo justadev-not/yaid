@@ -177,6 +177,11 @@ pub struct Config {
     pub cgroups: bool,
     pub root_remount: RootRemount,
 }
+impl Default for Config {
+    fn default() -> Self {
+        Self::new()
+    }
+}
 impl Config {
     pub const fn new() -> Self {
         Self {
@@ -800,6 +805,108 @@ fn validate_handover(config: &Config, log: &Logger) -> Result<(), Errno> {
     Ok(())
 }
 
+/// Compare definitions semantically, without comparing offsets or padding.
+pub(crate) fn equivalent(a: &Config, i: usize, b: &Config, j: usize) -> bool {
+    let x = &a.services[i];
+    let y = &b.services[j];
+    x.kind == y.kind
+        && a.text(x.exec) == b.text(y.exec)
+        && a.text(x.cwd) == b.text(y.cwd)
+        && a.text(x.pid_file) == b.text(y.pid_file)
+        && a.text(x.tty) == b.text(y.tty)
+        && a.text(x.stop_exec) == b.text(y.stop_exec)
+        && x.stop_argc == y.stop_argc
+        && x.stop_args[..x.stop_argc]
+            .iter()
+            .zip(&y.stop_args[..y.stop_argc])
+            .all(|(p, q)| a.text(*p) == b.text(*q))
+        && x.argc == y.argc
+        && x.envc == y.envc
+        && x.depc == y.depc
+        && x.uid == y.uid
+        && x.gid == y.gid
+        && x.groupc == y.groupc
+        && x.groups[..x.groupc] == y.groups[..y.groupc]
+        && x.umask == y.umask
+        && x.after_boot == y.after_boot
+        && x.null_input == y.null_input
+        && x.null_output == y.null_output
+        && x.stderr_log == y.stderr_log
+        && x.cgroup == y.cgroup
+        && x.warn_exit == y.warn_exit
+        && x.success_exit == y.success_exit
+        && x.ready_fd == y.ready_fd
+        && x.stop_signal == y.stop_signal
+        && x.dependency_timeout == y.dependency_timeout
+        && x.restart == y.restart
+        && x.delay == y.delay
+        && x.interval == y.interval
+        && x.limit == y.limit
+        && x.start_timeout == y.start_timeout
+        && x.stop_timeout == y.stop_timeout
+        && x.args[..x.argc]
+            .iter()
+            .zip(&y.args[..y.argc])
+            .all(|(p, q)| a.text(*p) == b.text(*q))
+        && x.env[..x.envc]
+            .iter()
+            .zip(&y.env[..y.envc])
+            .all(|(p, q)| a.text(*p) == b.text(*q))
+        && x.deps[..x.depc]
+            .iter()
+            .zip(&y.deps[..y.depc])
+            .all(|(p, q)| p.relation == q.relation && a.text(p.name) == b.text(q.name))
+}
+
+/// Strict validation for offline checks and transactional reloads. Boot may
+/// deliberately isolate invalid optional definitions instead of rejecting all.
+pub fn validate(config: &Config, log: &Logger) -> Option<usize> {
+    let root = config
+        .find(config.text(config.target))
+        .filter(|&id| config.services[id].kind == Kind::Target);
+    let mut valid = root.is_some() && validate_handover(config, log).is_ok();
+    if !valid {
+        log.error(format_args!(
+            "{}: default target missing or wrong type",
+            config.text(config.target)
+        ));
+    }
+    for (id, cycle) in crate::dependency::Graph::all_cycles(config)
+        .iter()
+        .enumerate()
+        .take(config.count)
+    {
+        if *cycle {
+            log.error(format_args!("{}: dependency cycle", config.name(id)));
+            valid = false;
+        }
+    }
+    for i in 0..config.count {
+        let s = &config.services[i];
+        for d in &s.deps[..s.depc] {
+            if d.id.is_none() {
+                match d.relation {
+                    Relation::Requires => {
+                        valid = false;
+                        log.error(format_args!(
+                            "{}: required dependency {} missing",
+                            config.name(i),
+                            config.text(d.name)
+                        ));
+                    }
+                    Relation::Wants => log.warn(format_args!(
+                        "{}: optional dependency {} missing",
+                        config.name(i),
+                        config.text(d.name)
+                    )),
+                    Relation::After => {}
+                }
+            }
+        }
+    }
+    if valid { root } else { None }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1022,106 +1129,4 @@ mod tests {
             .is_ok()
         );
     }
-}
-
-/// Compare definitions semantically, without comparing offsets or padding.
-pub(crate) fn equivalent(a: &Config, i: usize, b: &Config, j: usize) -> bool {
-    let x = &a.services[i];
-    let y = &b.services[j];
-    x.kind == y.kind
-        && a.text(x.exec) == b.text(y.exec)
-        && a.text(x.cwd) == b.text(y.cwd)
-        && a.text(x.pid_file) == b.text(y.pid_file)
-        && a.text(x.tty) == b.text(y.tty)
-        && a.text(x.stop_exec) == b.text(y.stop_exec)
-        && x.stop_argc == y.stop_argc
-        && x.stop_args[..x.stop_argc]
-            .iter()
-            .zip(&y.stop_args[..y.stop_argc])
-            .all(|(p, q)| a.text(*p) == b.text(*q))
-        && x.argc == y.argc
-        && x.envc == y.envc
-        && x.depc == y.depc
-        && x.uid == y.uid
-        && x.gid == y.gid
-        && x.groupc == y.groupc
-        && x.groups[..x.groupc] == y.groups[..y.groupc]
-        && x.umask == y.umask
-        && x.after_boot == y.after_boot
-        && x.null_input == y.null_input
-        && x.null_output == y.null_output
-        && x.stderr_log == y.stderr_log
-        && x.cgroup == y.cgroup
-        && x.warn_exit == y.warn_exit
-        && x.success_exit == y.success_exit
-        && x.ready_fd == y.ready_fd
-        && x.stop_signal == y.stop_signal
-        && x.dependency_timeout == y.dependency_timeout
-        && x.restart == y.restart
-        && x.delay == y.delay
-        && x.interval == y.interval
-        && x.limit == y.limit
-        && x.start_timeout == y.start_timeout
-        && x.stop_timeout == y.stop_timeout
-        && x.args[..x.argc]
-            .iter()
-            .zip(&y.args[..y.argc])
-            .all(|(p, q)| a.text(*p) == b.text(*q))
-        && x.env[..x.envc]
-            .iter()
-            .zip(&y.env[..y.envc])
-            .all(|(p, q)| a.text(*p) == b.text(*q))
-        && x.deps[..x.depc]
-            .iter()
-            .zip(&y.deps[..y.depc])
-            .all(|(p, q)| p.relation == q.relation && a.text(p.name) == b.text(q.name))
-}
-
-/// Strict validation for offline checks and transactional reloads. Boot may
-/// deliberately isolate invalid optional definitions instead of rejecting all.
-pub fn validate(config: &Config, log: &Logger) -> Option<usize> {
-    let root = config
-        .find(config.text(config.target))
-        .filter(|&id| config.services[id].kind == Kind::Target);
-    let mut valid = root.is_some() && validate_handover(config, log).is_ok();
-    if !valid {
-        log.error(format_args!(
-            "{}: default target missing or wrong type",
-            config.text(config.target)
-        ));
-    }
-    for (id, cycle) in crate::dependency::Graph::all_cycles(config)
-        .iter()
-        .enumerate()
-        .take(config.count)
-    {
-        if *cycle {
-            log.error(format_args!("{}: dependency cycle", config.name(id)));
-            valid = false;
-        }
-    }
-    for i in 0..config.count {
-        let s = &config.services[i];
-        for d in &s.deps[..s.depc] {
-            if d.id.is_none() {
-                match d.relation {
-                    Relation::Requires => {
-                        valid = false;
-                        log.error(format_args!(
-                            "{}: required dependency {} missing",
-                            config.name(i),
-                            config.text(d.name)
-                        ));
-                    }
-                    Relation::Wants => log.warn(format_args!(
-                        "{}: optional dependency {} missing",
-                        config.name(i),
-                        config.text(d.name)
-                    )),
-                    Relation::After => {}
-                }
-            }
-        }
-    }
-    if valid { root } else { None }
 }
