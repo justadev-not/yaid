@@ -333,6 +333,25 @@ pub fn read_signal(fd: &Fd) -> Result<u32> {
     Ok(info.signal())
 }
 
+/// Read up to sixteen complete signalfd records in one nonblocking syscall.
+pub fn read_signals(fd: &Fd, signals: &mut [u32]) -> Result<usize> {
+    const RECORD: usize = size_of::<SignalInfo>();
+    const BATCH: usize = 16;
+    if signals.is_empty() {
+        return Ok(0);
+    }
+    let mut bytes = [0; RECORD * BATCH];
+    let len = signals.len().min(BATCH) * RECORD;
+    let n = read(fd, &mut bytes[..len])?;
+    if n == 0 || !n.is_multiple_of(RECORD) {
+        return Err(Errno::EIO);
+    }
+    for (signal, record) in signals.iter_mut().zip(bytes[..n].as_chunks::<RECORD>().0) {
+        *signal = u32::from_ne_bytes(record[..4].try_into().map_err(|_| Errno::EIO)?);
+    }
+    Ok(n / RECORD)
+}
+
 pub fn timer_fd() -> Result<Fd> {
     // SAFETY: valid clock and timerfd flags, no pointer arguments.
     Fd::from_result(unsafe {
@@ -555,6 +574,20 @@ pub use power::*;
 #[cfg(test)]
 mod host_tests {
     use super::*;
+    #[test]
+    fn batched_signal_records_are_bounded_and_complete() {
+        let (reader, writer) = pipe().unwrap();
+        let mut bytes = [0u8; 256];
+        bytes[..4].copy_from_slice(&(SIGCHLD as u32).to_ne_bytes());
+        bytes[128..132].copy_from_slice(&(SIGHUP as u32).to_ne_bytes());
+        write_all(writer.raw(), &bytes).unwrap();
+        let mut signals = [0; 16];
+        assert_eq!(read_signals(&reader, &mut signals), Ok(2));
+        assert_eq!(signals[..2], [SIGCHLD as u32, SIGHUP as u32]);
+        assert_eq!(read_signals(&reader, &mut signals), Err(Errno::EAGAIN));
+        write_all(writer.raw(), &[0; 127]).unwrap();
+        assert_eq!(read_signals(&reader, &mut signals), Err(Errno::EIO));
+    }
     #[test]
     fn notification_credentials_and_rights() {
         extern crate std;

@@ -198,32 +198,42 @@ impl EventLoop {
         power: &mut Option<Request>,
         shutting_down: bool,
     ) -> Result<()> {
-        for _ in 0..limits::SIGNAL_BUDGET {
-            let signal = match syscall::read_signal(&self.signals) {
-                Ok(n) => n as i32,
+        let mut remaining = limits::SIGNAL_BUDGET;
+        let mut signals = [0u32; 16];
+        while remaining > 0 {
+            let capacity = remaining.min(signals.len());
+            let count = match syscall::read_signals(&self.signals, &mut signals[..capacity]) {
+                Ok(n) => n,
                 Err(Errno::EAGAIN) => break,
-                Err(Errno::EINTR) => continue,
+                Err(Errno::EINTR) => {
+                    remaining -= 1;
+                    continue;
+                }
                 Err(e) => return Err(e),
             };
-            match signal {
-                SIGCHLD => self.reap_pending = true,
-                SIGPIPE => {}
-                SIGQUIT => log.debug(format_args!("Received SIGQUIT")),
-                SIGHUP if !shutting_down => *reload_requested = true,
-                SIGINT | SIGTERM | SIGUSR1 | SIGUSR2 | SIGPWR
-                    if !shutting_down && power.is_none() =>
-                {
-                    *power = Some(Request {
-                        action: match signal {
-                            SIGINT | SIGTERM => Power::Reboot,
-                            SIGUSR1 => Power::Halt,
-                            _ => Power::Poweroff,
-                        },
-                        force: false,
-                    });
+            remaining -= count;
+            for &signal in &signals[..count] {
+                let signal = signal as i32;
+                match signal {
+                    SIGCHLD => self.reap_pending = true,
+                    SIGPIPE => {}
+                    SIGQUIT => log.debug(format_args!("Received SIGQUIT")),
+                    SIGHUP if !shutting_down => *reload_requested = true,
+                    SIGINT | SIGTERM | SIGUSR1 | SIGUSR2 | SIGPWR
+                        if !shutting_down && power.is_none() =>
+                    {
+                        *power = Some(Request {
+                            action: match signal {
+                                SIGINT | SIGTERM => Power::Reboot,
+                                SIGUSR1 => Power::Halt,
+                                _ => Power::Poweroff,
+                            },
+                            force: false,
+                        });
+                    }
+                    SIGHUP | SIGINT | SIGTERM | SIGUSR1 | SIGUSR2 | SIGPWR => {}
+                    _ => log.warn(format_args!("Unexpected signal {signal}")),
                 }
-                SIGHUP | SIGINT | SIGTERM | SIGUSR1 | SIGUSR2 | SIGPWR => {}
-                _ => log.warn(format_args!("Unexpected signal {signal}")),
             }
         }
         Ok(())
