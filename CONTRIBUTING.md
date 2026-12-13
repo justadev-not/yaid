@@ -20,5 +20,4 @@ Changes to PID 1 also need a guest test. See [testing](docs/testing.md).
 For boot problems, include the architecture, kernel, compiler and relevant
 serial output. Remove secrets from logs and service files first.
 
-Do not include a working exploit in a public security report. No separate
-security reporting address is currently listed.
+Report suspected vulnerabilities privately as described in [SECURITY.md](SECURITY.md).

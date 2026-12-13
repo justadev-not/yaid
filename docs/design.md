@@ -56,8 +56,10 @@ When enabled, launch creates a service directory under `/sys/fs/cgroup/yaid`
 and uses CLONE_INTO_CGROUP. The original directory is pinned by a descriptor;
 mount and inode identities are checked before path-based removal. Population
 notifications wake cleanup; bounded polling covers missed or unavailable
-notifications. Termination signals known members via pidfds and escalates
-with `cgroup.kill` for the whole subtree. An owned group that cannot retire
+notifications. Empty descendants are pruned through directory-relative
+operations with bounded path length and scan work. Termination signals known
+members via pidfds within a bounded graceful traversal and escalates with
+`cgroup.kill` for the whole subtree. An owned group that cannot retire
 blocks replacement rather than allowing overlapping instances. A deleted
 original and a replacement at its old path are distinct objects.
 
@@ -73,6 +75,8 @@ The root-owned runtime directory contains a local SOCK_SEQPACKET socket.
 Peer credentials gate mutations. Connections, messages, processing per
 iteration and deadlines are bounded. Four of the 32 client slots are reserved
 for root. Pending encoded replies are retried without repeating the request.
+The client retries transient connect/send failures within one deadline; it
+never resubmits a request after a complete packet has been sent.
 Listing and log pages are live views, not snapshots. The protocol is documented
 in [protocol.md](protocol.md); no stable compatibility contract is promised.
 

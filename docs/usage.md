@@ -82,7 +82,10 @@ status default.target
 `cp` requires a nonexistent destination. `write FILE TEXT` appends a newline,
 writes an exclusive sibling temporary file, preserves ordinary ownership and
 mode on replacement, synchronizes it, renames it and synchronizes the parent
-directory. If the last sync fails, the replacement may already be visible.
+directory. Destination operations use an open parent directory. Use these
+commands only in trusted directories; identity checks cannot prevent every
+concurrent change by a writer with access to the directory. If the last sync
+fails, the replacement may already be visible.
 ACLs, extended attributes and hard-link identity are not preserved. Back up
 important files. These are recovery tools, not general-purpose file utilities.
 

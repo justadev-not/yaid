@@ -157,14 +157,14 @@ Warning exit is not accepted for other types.
 This does not change stop-hook exit semantics.
 
 `notify` uses a distinct Linux abstract UNIX datagram socket for each launch;
-`NOTIFY_SOCKET=@yaid.notify...` is added to the environment. Basic sd_notify
+Linux assigns the abstract address; `NOTIFY_SOCKET` contains `@` followed
+by the assigned name. Basic sd_notify
 `READY=1` messages (newline-separated fields) are supported, other fields
 ignored. No notification proxy, watchdog or reload protocol. The sender must be the exact managed main PID; a daemon may legitimately
 drop privileges after exec. The single reaper retains the PID identity
 until exit is processed. Privileged processes are trusted; unauthorized
 messages are discarded. The bounded receiver rejects truncated ancillary data
-and closes any received SCM_RIGHTS descriptors. Socket creation may fail in
-shared network namespaces; intended use is a dedicated VM or real PID 1.
+and closes any received SCM_RIGHTS descriptors. Socket creation can still fail if kernel resources are exhausted.
 
 For `forking`, add `pid_file = /run/example.pid`. The path must be canonical
 under `/run`, no symlinks or nested mounts. The launcher must write the final

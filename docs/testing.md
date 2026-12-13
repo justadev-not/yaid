@@ -123,7 +123,10 @@ cleanup messages and retained data after reboot. The shutdown fixture
 requires TERM grace and escalation for an unmanaged TERM-blocking orphan;
 empty boot requires the early quiescence path. Normal boot cases check that
 the boot summary is emitted before the interactive shell's banner, without
-an artificial fixture sleep. The deliberately failed readiness pipe must
+an artificial fixture sleep. Unexpected warnings or errors in a boot
+summary fail the case; deliberately failing profiles have explicit allowed
+outcomes. Cgroup retirement includes a 48-level empty subtree regression.
+The deliberately failed readiness pipe must
 have a specific EOF explanation. Test runner failures are not automatically
 proof of production defects.
 
@@ -141,7 +144,11 @@ Run `scripts/host-test.sh` for native ABI checks, common unit tests and all eigh
 production feature combinations. `scripts/test-tools.py` checks the VM tooling
 without a VM or network. `cargo fmt --all -- --check` checks formatting.
 Use `scripts/build-release.sh` to build and audit the release and test binaries.
-It expects installed target sysroots unless extra Cargo options are supplied.
+It expects installed target sysroots unless the supported build-std options
+are supplied. A successful build writes a `build-info.json` manifest with
+source revision, compiler, build settings and executable digests. The ELF
+audit requires unstripped symbols; missing symbol data is not a pass.
+GitHub Actions runs host checks, cross-builds and a native QEMU smoke suite.
 The host tests use Rust's standard harness and a 16 MiB test-thread stack;
 this is not a production stack requirement. Only the freestanding binaries
 are installed on the guest. The fixture, minimal build and panic probe belong
@@ -191,17 +198,21 @@ selection in the profile installer was corrected after this test; the Rust
 executables are unchanged. Fresh-user device ACLs and desktop shutdown
 requests were not independently verified.
 
-AArch64 and RV64 are compile-tested, not runtime-validated. The exact Linux
+These results are for the published 0.1.0 release, not subsequent development
+commits. AArch64 and RV64 are compile-tested, not runtime-validated. The exact Linux
 5.15.0 baseline and an independent comprehensive safety audit remain pending.
 
 ## Release archives
 
-With all desired target builds staged in `yaid-builds`, run (Python 3.11 or later):
+From a clean Git checkout, with all desired target builds staged in
+`yaid-builds` from that same revision, run (Python 3.11 or later):
 
 ```sh
 python3 scripts/package-release.py --builds ../yaid-builds --output ../release
 ```
 
-The source and production binary archives are separate from the test bundle.
+Source files are read from the tracked Git tree, not the worktree. Staged
+binary hashes and source metadata must match. The source and production
+binary archives are separate from the test bundle.
 The archive timestamps and ownership are normalized; identical input files
 produce identical archives.

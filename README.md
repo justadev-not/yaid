@@ -14,7 +14,9 @@ libc, a heap allocator or third-party crates. Service supervision runs in a
 single-threaded `epoll` loop. Storage limits are set at compile time.
 
 yaid is experimental and under active development. Configuration, commands and
-protocols may change without backwards compatibility.
+protocols may change without backwards compatibility. Development is
+AI-assisted. The implementation has not undergone an independent security
+audit. See [security reporting](SECURITY.md).
 
 ## Programs
 
@@ -44,7 +46,7 @@ cargo build --offline --locked --release --workspace
 The default target is `x86_64-unknown-linux-gnu`. Use `--target` to select
 another architecture. Binaries are written to `target/<target>/release/`.
 
-Linux 5.15 is the intended minimum. The x86-64 build has passed the acceptance
+Linux 5.15 is the intended minimum. The 0.1.0 x86-64 release passed the acceptance
 suite on Linux 5.15.223 and 6.12.85. AArch64 and RV64 are compile-tested only.
 The exact 5.15.0 baseline has not been tested.
 
@@ -99,7 +101,7 @@ python3 scripts/test-release.py
 The runner builds and caches a guest kernel or accepts an existing kernel.
 See [testing](docs/testing.md) for host requirements and options.
 
-In 20 synthetic benchmark runs on x86-64 KVM with Linux 5.15.223:
+For the 0.1.0 release, in 20 synthetic benchmark runs on x86-64 KVM with Linux 5.15.223:
 
 - Median initialization: 24 ms (7–38 ms).
 - Median PID 1 RSS: 1,056 KiB.
