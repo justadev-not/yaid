@@ -32,14 +32,12 @@ pub(super) fn account_definition(total: &mut usize, name: usize, len: usize) -> 
     Ok(())
 }
 fn scan_files(
+    directory: &CStr,
     mut visit: impl FnMut(&str, Result<&str, Errno>) -> Result<(), Errno>,
 ) -> Result<(), Errno> {
     let mut data = [0u8; limits::CONFIG_BYTES];
     let mut total = 0;
-    let base = syscall::open(
-        c"/etc/yaid",
-        O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW,
-    )?;
+    let base = syscall::open(directory, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW)?;
     syscall::trusted_directory(&base)?;
     let global = match syscall::open_beneath(&base, c"yaid.conf", false) {
         Ok(fd) => read_open_file(&fd, &mut data, true),
@@ -108,7 +106,7 @@ fn initialize_config(config: &mut Config) -> Result<(), Errno> {
 }
 pub fn load(config: &mut Config, log: &Logger) -> Result<(), Errno> {
     initialize_config(config)?;
-    let loaded = scan_files(|name, data| {
+    let loaded = scan_files(c"/etc/yaid", |name, data| {
         if name.is_empty() {
             if let Err(e) = parse_global(config, data?) {
                 log.error(format_args!("yaid.conf: {e}"));
@@ -142,7 +140,11 @@ pub fn load(config: &mut Config, log: &Logger) -> Result<(), Errno> {
 /// The snapshot consists of length-prefixed UTF-8 filenames and file bytes.
 /// No native Rust representation crosses the process boundary.
 pub fn snapshot(fd: &syscall::Fd) -> Result<(), Errno> {
-    scan_files(|name, data| {
+    snapshot_from(fd, c"/etc/yaid")
+}
+/// Offline validation may select a different directory with the same trust checks.
+pub fn snapshot_from(fd: &syscall::Fd, directory: &CStr) -> Result<(), Errno> {
+    scan_files(directory, |name, data| {
         let data = data?;
         syscall::write_all(fd.raw(), &(name.len() as u32).to_le_bytes())?;
         syscall::write_all(fd.raw(), &(data.len() as u32).to_le_bytes())?;

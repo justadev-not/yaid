@@ -316,8 +316,11 @@ fn dispatch(
                 return error(out, "service not found");
             };
             if op == p::STATUS {
-                let mut row = TextBuffer::<512>::new();
-                manager.detail(id, &mut row);
+                let mut row = TextBuffer::<1024>::new();
+                manager.detail(id, now, &mut row);
+                if row.truncated() {
+                    return error(out, "status exceeds buffer");
+                }
                 let bytes = row.as_bytes();
                 out[..bytes.len()].copy_from_slice(bytes);
                 return (0, p::END, bytes.len());

@@ -9,7 +9,7 @@ mod io;
 #[cfg(test)]
 use io::account_definition;
 pub(crate) use io::read_open_file;
-pub use io::{load, load_snapshot, read_file, snapshot};
+pub use io::{load, load_snapshot, read_file, snapshot, snapshot_from};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Kind {
@@ -874,8 +874,9 @@ pub fn validate(config: &Config, log: &Logger) -> Option<usize> {
     let root = config
         .find(config.text(config.target))
         .filter(|&id| config.services[id].kind == Kind::Target);
-    let mut valid = root.is_some() && validate_handover(config, log).is_ok();
-    if !valid {
+    let handover = validate_handover(config, log).is_ok();
+    let mut valid = root.is_some() && handover;
+    if root.is_none() {
         log.error(format_args!(
             "{}: default target missing or wrong type",
             config.text(config.target)

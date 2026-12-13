@@ -10,7 +10,7 @@ impl Manager<'_> {
         }
         let _ = writeln!(out);
     }
-    pub fn detail(&self, id: usize, out: &mut impl core::fmt::Write) {
+    pub fn detail(&self, id: usize, now: u64, out: &mut impl core::fmt::Write) {
         self.status(id, out);
         let slot = &self.slots[id];
         if slot.reason != Reason::None {
@@ -38,15 +38,29 @@ impl Manager<'_> {
             }
         }
         if slot.process.is_some() {
-            let now = syscall::monotonic_ms().unwrap_or(slot.began);
             let _ = writeln!(out, "  Runtime: {}ms", now.saturating_sub(slot.began));
+        }
+        let _ = writeln!(out, "  Starts in rate history: {}", slot.start_count);
+        if slot.deadline != 0
+            && matches!(
+                slot.state,
+                State::Queued | State::Starting | State::Stopping | State::Backoff
+            )
+        {
+            let _ = writeln!(
+                out,
+                "  Deadline remaining: {}ms",
+                slot.deadline.saturating_sub(now)
+            );
         }
         #[cfg(feature = "cgroups")]
         {
             let _ = writeln!(
                 out,
                 "  Cgroup: {}",
-                if slot.group.is_some() {
+                if slot.group.is_some() && slot.process.is_none() {
+                    "retirement pending"
+                } else if slot.group.is_some() {
                     "managed"
                 } else {
                     "none"

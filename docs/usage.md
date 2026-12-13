@@ -10,7 +10,7 @@ yaau stop SERVICE
 yaau restart SERVICE
 yaau reload
 yaau logs
-yaau check
+yaau check [--directory PATH]
 yaau reboot
 yaau poweroff
 ```
@@ -22,6 +22,8 @@ errors. `--help` and `--version` describe the installed client.
 
 List, status and manager logs are available without root. Mutations require
 UID 0. `check` is offline and requires access to the trusted config files.
+Use `check --directory PATH` to validate an alternate configuration tree
+with the same root-ownership and permission checks as `/etc/yaid`.
 The client uses a local Unix socket, not a shell or a network protocol.
 Do not pass a connected administrative socket to an untrusted process.
 
@@ -40,7 +42,8 @@ Service states:
 - `Failed`: the attempt failed and no automatic start is currently pending.
 
 Status can include the main PID, last exit status/signal, reason for a
-failure, waiting prerequisite, elapsed runtime and cgroup status. A completed
+failure, waiting prerequisite, elapsed runtime, retained start-history count,
+remaining transition deadline and cgroup retirement status. A completed
 oneshot or target can be Active without a PID. Dependencies are startup
 relationships; a failed prerequisite does not stop already running dependents.
 

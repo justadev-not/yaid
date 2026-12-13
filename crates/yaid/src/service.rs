@@ -562,6 +562,12 @@ mod tests {
             manager.request_start(0, 100, &log).unwrap();
             assert_eq!(manager.slots[0].state, State::Queued);
             assert_eq!(manager.slots[0].boot_outcome, outcome);
+            let mut out = yaid_common::fixed::TextBuffer::<1024>::new();
+            manager.detail(0, 100, &mut out);
+            let text = core::str::from_utf8(out.as_bytes()).unwrap();
+            assert!(text.contains("Starts in rate history: 0"));
+            assert!(text.contains("Deadline remaining:"));
+            assert!(!out.truncated());
         }
     }
     #[test]
