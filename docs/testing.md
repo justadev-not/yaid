@@ -169,6 +169,18 @@ CPU usage. `poweroff_ms` and `reboot_ms` are measured to the corresponding
 QMP event. A benchmark workload with a service that needs a stop deadline
 will take longer to shut down than an empty guest.
 
+To compare two completed benchmark runs, pass the directories containing their
+`environment.json` and `results.json` files:
+
+```sh
+python3 scripts/compare-bench.py before/x86_64/5.15.223 after/x86_64/5.15.223
+```
+
+The comparison rejects mismatched environments, missing metrics and failed or
+skipped benchmark samples. It reports both binary identities, sample statistics
+and median deltas as JSON. Zero baselines have no percentage delta. Matching
+metadata does not establish identical host load or statistical significance.
+
 Report the median, range, p95, sample count and host/guest configuration.
 Use the recorded binary and kernel digests to identify what was measured.
 Do not treat results for other executables or kernels as proof about this one.

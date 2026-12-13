@@ -24,8 +24,36 @@ setup = load('test-release')
 vm = load('vm-test')
 image = load('mkinitramfs')
 package = load('package-release')
+bench = load('compare-bench')
 
 class Tools(unittest.TestCase):
+    def test_benchmark_comparison(self):
+        with tempfile.TemporaryDirectory() as d:
+            a, b = Path(d)/'before', Path(d)/'after'
+            env = dict(kernel_sha256='kernel', arch='x86_64', accel='tcg', cpus=2,
+                       memory_mib=512, host={'machine':'x86_64'}, qemu_version='test',
+                       binaries={'yaid':'before'})
+            for directory, value in ((a, 10), (b, 8)):
+                directory.mkdir()
+                (directory/'environment.json').write_text(json.dumps(env))
+                rows = [dict(case='bench', run=i, result='PASS', arch='x86_64',
+                             **{key: 0 if key.startswith('idle') else value+i for key in bench.METRICS})
+                        for i in range(1, 4)]
+                (directory/'results.json').write_text(json.dumps(rows))
+                env['binaries'] = {'yaid':'after'}
+            result = bench.compare(a,b)
+            self.assertEqual(result['metrics']['boot_ms']['median_delta'], -2)
+            self.assertEqual(result['metrics']['boot_ms']['baseline']['p95'], 13)
+            self.assertIsNone(result['metrics']['idle_cpu_ticks_approx_1s']['median_percent'])
+            env['cpus'] = 4
+            (b/'environment.json').write_text(json.dumps(env))
+            with self.assertRaisesRegex(ValueError, 'different benchmark environments'):
+                bench.compare(a,b)
+            rows[0]['result'] = 'SKIP'
+            (b/'results.json').write_text(json.dumps(rows))
+            with self.assertRaisesRegex(ValueError, 'failed, skipped'):
+                bench.load_run(b)
+
     def test_pins_and_architectures(self):
         for digest in setup.PINS.values():
             self.assertRegex(digest, r'^[0-9a-f]{64}$')
