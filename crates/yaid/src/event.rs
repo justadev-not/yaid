@@ -59,6 +59,7 @@ impl EventLoop {
             }
         };
         let mut power = None;
+        let mut reload_requested = false;
         let mut control_retry = syscall::monotonic_ms()?.saturating_add(5000);
         let mut shutdown: Option<Shutdown> = None;
         let mut shell = emergency::Recovery::new();
@@ -108,6 +109,12 @@ impl EventLoop {
                 if let Some(action) = power.take() {
                     shell.stop();
                     shutdown = Some(Shutdown::begin(action, now, &mut manager, log));
+                }
+            }
+            // Resolve all power requests before initiating a signal-driven reload.
+            if take_reload(&mut reload_requested, shutdown.is_some()) {
+                if let Err(e) = manager.reload(log) {
+                    log.warn(format_args!("Reload: {e}"));
                 }
             }
             if let Some(s) = &mut shutdown {
@@ -161,7 +168,12 @@ impl EventLoop {
                             continue;
                         }
                         if event.data() == SIGNAL_TOKEN {
-                            self.handle_signals(log, &mut manager, &mut power, shutdown.is_some())?;
+                            self.handle_signals(
+                                log,
+                                &mut reload_requested,
+                                &mut power,
+                                shutdown.is_some(),
+                            )?;
                         } else {
                             self.armed = None;
                             match syscall::read_timer(&self.timer) {
@@ -182,7 +194,7 @@ impl EventLoop {
     fn handle_signals(
         &mut self,
         log: &Logger,
-        manager: &mut Manager<'_>,
+        reload_requested: &mut bool,
         power: &mut Option<Request>,
         shutting_down: bool,
     ) -> Result<()> {
@@ -197,11 +209,7 @@ impl EventLoop {
                 SIGCHLD => self.reap_pending = true,
                 SIGPIPE => {}
                 SIGQUIT => log.debug(format_args!("Received SIGQUIT")),
-                SIGHUP if !shutting_down => {
-                    if let Err(e) = manager.reload(log) {
-                        log.warn(format_args!("Reload: {e}"));
-                    }
-                }
+                SIGHUP if !shutting_down => *reload_requested = true,
                 SIGINT | SIGTERM | SIGUSR1 | SIGUSR2 | SIGPWR
                     if !shutting_down && power.is_none() =>
                 {
@@ -254,5 +262,26 @@ impl EventLoop {
             }
         }
         Ok(true)
+    }
+}
+
+// Always consume the intent, including when a shutdown supersedes it.
+fn take_reload(requested: &mut bool, shutting_down: bool) -> bool {
+    core::mem::take(requested) && !shutting_down
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shutdown_discards_pending_reload() {
+        let mut requested = true;
+        assert!(!take_reload(&mut requested, true));
+        assert!(!requested);
+        assert!(!take_reload(&mut requested, false));
+        requested = true;
+        assert!(take_reload(&mut requested, false));
+        assert!(!requested);
     }
 }
