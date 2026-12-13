@@ -24,8 +24,10 @@ def load_run(directory):
     rows = [r for r in records if r['case'] == 'bench']
     if not rows or any(r['result'] != 'PASS' or r['arch'] != env['arch'] for r in rows):
         raise ValueError('benchmark samples missing, failed, skipped or wrong architecture')
-    if len({r['run'] for r in rows}) != len(rows):
-        raise ValueError('duplicate benchmark run identifiers')
+    if sorted(r['run'] for r in rows) != list(range(1, len(rows) + 1)):
+        raise ValueError('missing or duplicate benchmark run identifiers')
+    if 'repeat' in env and env['repeat'] != len(rows):
+        raise ValueError('incomplete benchmark run count')
     samples = {}
     for key in METRICS:
         values = [r[key] for r in rows]
@@ -34,6 +36,11 @@ def load_run(directory):
         values.sort()
         samples[key] = dict(n=len(values), min=values[0], median=statistics.median(values),
                             p95=values[math.ceil(.95 * len(values)) - 1], max=values[-1])
+    # The runner writes results.json after every case, but summary.json only
+    # after the complete suite. Verify the summary against the raw samples.
+    summary = json.loads((directory / 'summary.json').read_text())['bench']
+    if any(summary.get(key) != stats for key, stats in samples.items()):
+        raise ValueError('benchmark summary does not match raw samples')
     return env, samples
 
 

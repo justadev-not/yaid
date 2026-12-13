@@ -31,7 +31,7 @@ class Tools(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             a, b = Path(d)/'before', Path(d)/'after'
             env = dict(kernel_sha256='kernel', arch='x86_64', accel='tcg', cpus=2,
-                       memory_mib=512, host={'machine':'x86_64'}, qemu_version='test',
+                       memory_mib=512, host={'machine':'x86_64'}, qemu_version='test', repeat=3,
                        binaries={'yaid':'before'})
             for directory, value in ((a, 10), (b, 8)):
                 directory.mkdir()
@@ -40,6 +40,11 @@ class Tools(unittest.TestCase):
                              **{key: 0 if key.startswith('idle') else value+i for key in bench.METRICS})
                         for i in range(1, 4)]
                 (directory/'results.json').write_text(json.dumps(rows))
+                summary = {}
+                for key in bench.METRICS:
+                    values = [r[key] for r in rows]
+                    summary[key] = dict(n=3, min=values[0], median=values[1], p95=values[2], max=values[2])
+                (directory/'summary.json').write_text(json.dumps({'bench':summary}))
                 env['binaries'] = {'yaid':'after'}
             result = bench.compare(a,b)
             self.assertEqual(result['metrics']['boot_ms']['median_delta'], -2)
@@ -49,6 +54,13 @@ class Tools(unittest.TestCase):
             (b/'environment.json').write_text(json.dumps(env))
             with self.assertRaisesRegex(ValueError, 'different benchmark environments'):
                 bench.compare(a,b)
+            (b/'results.json').write_text(json.dumps(rows[:2]))
+            with self.assertRaisesRegex(ValueError, 'incomplete benchmark run count'):
+                bench.load_run(b)
+            (b/'results.json').write_text(json.dumps(rows))
+            (b/'summary.json').write_text(json.dumps({'bench':{}}))
+            with self.assertRaisesRegex(ValueError, 'summary does not match'):
+                bench.load_run(b)
             rows[0]['result'] = 'SKIP'
             (b/'results.json').write_text(json.dumps(rows))
             with self.assertRaisesRegex(ValueError, 'failed, skipped'):

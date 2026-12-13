@@ -250,7 +250,7 @@ def main():
                 raise RuntimeError(f'results already exist in {output}; choose another --output')
             output.mkdir(parents=True,exist_ok=True)
             (output/'environment.json').write_text(json.dumps({'kernel':str(kernel),'kernel_sha256':sha256(kernel),
-                'arch':arch,'accel':accel,'cpus':args.cpus,'memory_mib':args.memory,
+                'arch':arch,'accel':accel,'cpus':args.cpus,'memory_mib':args.memory,'repeat':args.repeat,
                 'host':platform.uname()._asdict(),
                 'qemu_version':subprocess.check_output(['qemu-system-'+arch,'--version'],text=True).splitlines()[0],
                 'binaries':{name:sha256(binaries[arch]/name) for name in ('yaid','yaau','yaesh','yaid-fixture','yaid-minimal','yaid-panic-probe','yaid-boot-probe') if (binaries[arch]/name).is_file()}},indent=2)+'\n')

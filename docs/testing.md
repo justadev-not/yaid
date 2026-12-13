@@ -170,14 +170,14 @@ QMP event. A benchmark workload with a service that needs a stop deadline
 will take longer to shut down than an empty guest.
 
 To compare two completed benchmark runs, pass the directories containing their
-`environment.json` and `results.json` files:
+`environment.json`, `results.json` and final `summary.json` files:
 
 ```sh
 python3 scripts/compare-bench.py before/x86_64/5.15.223 after/x86_64/5.15.223
 ```
 
-The comparison rejects mismatched environments, missing metrics and failed or
-skipped benchmark samples. It reports both binary identities, sample statistics
+The comparison rejects mismatched environments, incomplete runs, inconsistent
+summaries, missing metrics and failed or skipped benchmark samples. It reports both binary identities, sample statistics
 and median deltas as JSON. Zero baselines have no percentage delta. Matching
 metadata does not establish identical host load or statistical significance.
 
