@@ -1,4 +1,4 @@
-//! Freestanding runtime symbols. Volatile byte accesses prevent LLVM from
+//! Freestanding runtime symbols. Volatile accesses prevent LLVM from
 //! recognizing these loops as calls to the very routines being implemented.
 
 // Expand only in a freestanding binary. Host tests use their normal runtime.
@@ -42,13 +42,8 @@ macro_rules! freestanding_memory {
         /// `dst` must be writable for `n` bytes.
         #[unsafe(no_mangle)]
         pub unsafe extern "C" fn memset(dst: *mut u8, byte: i32, n: usize) -> *mut u8 {
-            for i in 0..n {
-                // SAFETY: the caller guarantees the destination range.
-                unsafe {
-                    dst.add(i).write_volatile(byte as u8);
-                }
-            }
-            dst
+            // SAFETY: the caller guarantees the destination range.
+            unsafe { $crate::runtime::fill_bytes(dst, byte as u8, n) }
         }
         /// # Safety
         /// Both input ranges must be readable for `n` bytes.
@@ -104,4 +99,52 @@ pub unsafe fn argument(args: &[usize], index: usize) -> Option<&'static core::ff
         return None;
     }
     Some(unsafe { core::ffi::CStr::from_ptr(p as *const _) })
+}
+
+/// Fill a valid byte range with aligned volatile word stores and byte tails.
+/// # Safety
+/// `dst` must be writable for `n` bytes; no access is made when `n == 0`.
+pub unsafe fn fill_bytes(dst: *mut u8, byte: u8, n: usize) -> *mut u8 {
+    const WORD: usize = core::mem::size_of::<usize>();
+    let mut i = 0;
+    // SAFETY: each access stays within the caller's range. Word stores occur
+    // only after alignment and only when a complete word remains.
+    unsafe {
+        while i < n && !dst.add(i).cast::<usize>().is_aligned() {
+            dst.add(i).write_volatile(byte);
+            i += 1;
+        }
+        let word = usize::from_ne_bytes([byte; WORD]);
+        while n - i >= WORD {
+            dst.add(i).cast::<usize>().write_volatile(word);
+            i += WORD;
+        }
+        while i < n {
+            dst.add(i).write_volatile(byte);
+            i += 1;
+        }
+    }
+    dst
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fill_respects_alignment_and_bounds() {
+        for offset in 0..16 {
+            for len in 0..65 {
+                for byte in [0, 0x7f, 0xff] {
+                    let mut actual = [0x55; 96];
+                    let mut expected = actual;
+                    expected[offset..offset + len].fill(byte);
+                    // SAFETY: the tested ranges lie entirely within actual.
+                    let dst = unsafe { actual.as_mut_ptr().add(offset) };
+                    assert_eq!(unsafe { fill_bytes(dst, byte, len) }, dst);
+                    assert_eq!(actual, expected);
+                }
+            }
+        }
+    }
 }
