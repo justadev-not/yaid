@@ -99,7 +99,7 @@ fn no_userspace_processes() -> Result<bool> {
             return Ok(true);
         }
         for entry in crate::kernel_records::directory_entries(&bytes[..n]) {
-            budget = budget.checked_sub(1).ok_or(Errno(7))?;
+            budget = budget.checked_sub(1).ok_or(Errno::E2BIG)?;
             let name = entry?.name;
             let raw = name.to_bytes();
             if raw == b"1" || raw.is_empty() || !raw.iter().all(u8::is_ascii_digit) {
@@ -107,18 +107,18 @@ fn no_userspace_processes() -> Result<bool> {
             }
             let dir = match open_at(&proc, name, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW) {
                 Ok(fd) => fd,
-                Err(Errno(2 | 3)) => continue,
+                Err(Errno::ENOENT | Errno::ESRCH) => continue,
                 Err(e) => return Err(e),
             };
             let stat = match open_at(&dir, c"stat", O_RDONLY | O_CLOEXEC | O_NOFOLLOW) {
                 Ok(fd) => fd,
-                Err(Errno(2 | 3)) => continue,
+                Err(Errno::ENOENT | Errno::ESRCH) => continue,
                 Err(e) => return Err(e),
             };
             let mut line = [0u8; 1024];
             let used = match read(&stat, &mut line) {
                 Ok(n) if n != 0 => n,
-                Err(Errno(2 | 3)) => continue,
+                Err(Errno::ENOENT | Errno::ESRCH) => continue,
                 Ok(_) => return Err(Errno::EIO),
                 Err(e) => return Err(e),
             };

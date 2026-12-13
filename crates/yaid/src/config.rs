@@ -981,8 +981,11 @@ mod tests {
         let mut used = limits::CONFIG_SNAPSHOT_BYTES - 9;
         assert_eq!(account_definition(&mut used, 1, 0), Ok(()));
         assert_eq!(used, limits::CONFIG_SNAPSHOT_BYTES);
-        assert_eq!(account_definition(&mut used, 0, 0), Err(Errno(7)));
-        assert_eq!(account_definition(&mut { usize::MAX }, 0, 0), Err(Errno(7)));
+        assert_eq!(account_definition(&mut used, 0, 0), Err(Errno::E2BIG));
+        assert_eq!(
+            account_definition(&mut { usize::MAX }, 0, 0),
+            Err(Errno::E2BIG)
+        );
     }
     #[test]
     fn malformed_snapshots_fail() {

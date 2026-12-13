@@ -121,7 +121,7 @@ impl Manager<'_> {
             process::close_registered(epoll, &mut p.exec);
             process::close_registered(epoll, &mut p.notify);
             if let Err(e) = syscall::pidfd_signal(&p.pidfd, self.config.services[id].stop_signal) {
-                if e.0 != 3 {
+                if e != Errno::ESRCH {
                     log.error(format_args!("{}: stop signal: {e}", self.config.name(id)));
                 }
             }

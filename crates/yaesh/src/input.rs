@@ -24,7 +24,11 @@ pub fn read_line(out: &mut [u8]) -> Result<Option<usize>> {
             Err(e) => return Err(e),
         }
     }
-    if overflow { Err(Errno(7)) } else { Ok(Some(n)) }
+    if overflow {
+        Err(Errno::E2BIG)
+    } else {
+        Ok(Some(n))
+    }
 }
 // Tokenize into a second bounded NUL-terminated buffer. Quotes are literal
 // grouping, with backslash escaping the next byte. No hidden shell behavior.
@@ -44,7 +48,7 @@ pub fn tokenize(
             break;
         }
         if argc == ARGS {
-            return Err(Errno(7));
+            return Err(Errno::E2BIG);
         }
         let start = n;
         let mut quote = 0u8;

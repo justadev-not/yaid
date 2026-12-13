@@ -7,53 +7,82 @@ use core::{ffi::CStr, fmt, mem::size_of};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Errno(pub i32);
 impl Errno {
+    pub const EPERM: Self = Self(1);
     pub const ENOENT: Self = Self(2);
+    pub const ESRCH: Self = Self(3);
     pub const EINTR: Self = Self(4);
     pub const EIO: Self = Self(5);
+    pub const E2BIG: Self = Self(7);
+    pub const ENOEXEC: Self = Self(8);
+    pub const EBADF: Self = Self(9);
     pub const ECHILD: Self = Self(10);
     pub const EAGAIN: Self = Self(11);
+    pub const ENOMEM: Self = Self(12);
+    pub const EACCES: Self = Self(13);
+    pub const EBUSY: Self = Self(16);
     pub const EEXIST: Self = Self(17);
+    pub const ENODEV: Self = Self(19);
     pub const ENOTDIR: Self = Self(20);
+    pub const EISDIR: Self = Self(21);
     pub const EINVAL: Self = Self(22);
+    pub const ENFILE: Self = Self(23);
+    pub const EMFILE: Self = Self(24);
+    pub const EFBIG: Self = Self(27);
+    pub const ENOSPC: Self = Self(28);
+    pub const EROFS: Self = Self(30);
     pub const EPIPE: Self = Self(32);
+    pub const ENAMETOOLONG: Self = Self(36);
+    pub const ENOSYS: Self = Self(38);
+    pub const ENOTEMPTY: Self = Self(39);
+    pub const ELOOP: Self = Self(40);
+    pub const EMSGSIZE: Self = Self(90);
     pub const EOPNOTSUPP: Self = Self(95);
+    pub const EADDRINUSE: Self = Self(98);
+    pub const ECONNRESET: Self = Self(104);
+    pub const ENOBUFS: Self = Self(105);
+    pub const ETIMEDOUT: Self = Self(110);
+    pub const ECONNREFUSED: Self = Self(111);
+    pub const ESTALE: Self = Self(116);
 }
 impl fmt::Display for Errno {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let name = match self.0 {
-            1 => "EPERM",
-            2 => "ENOENT",
-            3 => "ESRCH",
-            4 => "EINTR",
-            5 => "EIO",
-            7 => "E2BIG",
-            8 => "ENOEXEC",
-            9 => "EBADF",
-            10 => "ECHILD",
-            11 => "EAGAIN",
-            12 => "ENOMEM",
-            13 => "EACCES",
-            16 => "EBUSY",
-            17 => "EEXIST",
-            19 => "ENODEV",
-            21 => "EISDIR",
-            20 => "ENOTDIR",
-            22 => "EINVAL",
-            23 => "ENFILE",
-            24 => "EMFILE",
-            27 => "EFBIG",
-            28 => "ENOSPC",
-            30 => "EROFS",
-            32 => "EPIPE",
-            36 => "ENAMETOOLONG",
-            38 => "ENOSYS",
-            40 => "ELOOP",
-            90 => "EMSGSIZE",
-            95 => "EOPNOTSUPP",
-            98 => "EADDRINUSE",
-            110 => "ETIMEDOUT",
-            111 => "ECONNREFUSED",
-            116 => "ESTALE",
+        let name = match *self {
+            Self::EPERM => "EPERM",
+            Self::ENOENT => "ENOENT",
+            Self::ESRCH => "ESRCH",
+            Self::EINTR => "EINTR",
+            Self::EIO => "EIO",
+            Self::E2BIG => "E2BIG",
+            Self::ENOEXEC => "ENOEXEC",
+            Self::EBADF => "EBADF",
+            Self::ECHILD => "ECHILD",
+            Self::EAGAIN => "EAGAIN",
+            Self::ENOMEM => "ENOMEM",
+            Self::EACCES => "EACCES",
+            Self::EBUSY => "EBUSY",
+            Self::EEXIST => "EEXIST",
+            Self::ENODEV => "ENODEV",
+            Self::EISDIR => "EISDIR",
+            Self::ENOTDIR => "ENOTDIR",
+            Self::EINVAL => "EINVAL",
+            Self::ENFILE => "ENFILE",
+            Self::EMFILE => "EMFILE",
+            Self::EFBIG => "EFBIG",
+            Self::ENOSPC => "ENOSPC",
+            Self::EROFS => "EROFS",
+            Self::EPIPE => "EPIPE",
+            Self::ENAMETOOLONG => "ENAMETOOLONG",
+            Self::ENOSYS => "ENOSYS",
+            Self::ENOTEMPTY => "ENOTEMPTY",
+            Self::ELOOP => "ELOOP",
+            Self::EMSGSIZE => "EMSGSIZE",
+            Self::EOPNOTSUPP => "EOPNOTSUPP",
+            Self::EADDRINUSE => "EADDRINUSE",
+            Self::ECONNRESET => "ECONNRESET",
+            Self::ENOBUFS => "ENOBUFS",
+            Self::ETIMEDOUT => "ETIMEDOUT",
+            Self::ECONNREFUSED => "ECONNREFUSED",
+            Self::ESTALE => "ESTALE",
             _ => return write!(f, "errno {}", self.0),
         };
         write!(f, "{name} (errno {})", self.0)
@@ -383,7 +412,7 @@ pub fn terminal_width(fd: i32) -> Option<usize> {
     decode(unsafe {
         call(
             nr::IOCTL,
-            [fd as usize, 0x5413, size.as_mut_ptr() as usize, 0, 0, 0],
+            [fd as usize, TIOCGWINSZ, size.as_mut_ptr() as usize, 0, 0, 0],
         )
     })
     .ok()?;
@@ -406,9 +435,9 @@ pub fn set_hostname(name: &str) -> Result<()> {
 pub fn ensure_standard() -> Result<()> {
     for number in 0..=2 {
         // SAFETY: fcntl(F_GETFD) takes no pointer argument.
-        match decode(unsafe { call(nr::FCNTL, [number, 1, 0, 0, 0, 0]) }) {
+        match decode(unsafe { call(nr::FCNTL, [number, F_GETFD, 0, 0, 0, 0]) }) {
             Ok(_) => {}
-            Err(Errno(9)) => {
+            Err(Errno::EBADF) => {
                 let fd = open(c"/dev/null", O_RDWR | O_NOFOLLOW)?;
                 if fd.raw() as usize != number {
                     return Err(Errno::EIO);
@@ -419,7 +448,7 @@ pub fn ensure_standard() -> Result<()> {
         }
         // Clear inherited FD_CLOEXEC so execve retains the standard fd.
         // SAFETY: fcntl(F_SETFD) accepts scalar descriptor flags.
-        decode(unsafe { call(nr::FCNTL, [number, 2, 0, 0, 0, 0]) })?;
+        decode(unsafe { call(nr::FCNTL, [number, F_SETFD, 0, 0, 0, 0]) })?;
     }
     Ok(())
 }
@@ -499,11 +528,11 @@ pub fn fixture_no_inherited_fds() -> bool {
 pub fn fixture_only_inherited_fd(allowed: Option<i32>) -> bool {
     // Covers the maximum configured readiness descriptor and nearby internals.
     (3..2048).all(|fd| {
-        let result = decode(unsafe { call(nr::FCNTL, [fd as usize, 1, 0, 0, 0, 0]) });
+        let result = decode(unsafe { call(nr::FCNTL, [fd as usize, F_GETFD, 0, 0, 0, 0]) });
         if allowed == Some(fd) {
             result == Ok(0)
         } else {
-            result == Err(Errno(9))
+            result == Err(Errno::EBADF)
         }
     })
 }

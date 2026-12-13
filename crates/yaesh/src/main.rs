@@ -22,19 +22,19 @@ fn say(bytes: &[u8]) {
 }
 fn report(e: Errno) {
     let mut b = TextBuffer::<160>::new();
-    let description = match e.0 {
-        1 => "Operation not permitted",
-        2 => "No such file or directory",
-        3 => "No such process",
-        13 => "Permission denied",
-        16 => "Resource busy",
-        17 => "File exists",
-        19 => "Device or filesystem unavailable",
-        20 => "Not a directory",
-        21 => "Is a directory",
-        22 => "Invalid argument",
-        28 => "No space left",
-        30 => "Read-only filesystem",
+    let description = match e {
+        Errno::EPERM => "Operation not permitted",
+        Errno::ENOENT => "No such file or directory",
+        Errno::ESRCH => "No such process",
+        Errno::EACCES => "Permission denied",
+        Errno::EBUSY => "Resource busy",
+        Errno::EEXIST => "File exists",
+        Errno::ENODEV => "Device or filesystem unavailable",
+        Errno::ENOTDIR => "Not a directory",
+        Errno::EISDIR => "Is a directory",
+        Errno::EINVAL => "Invalid argument",
+        Errno::ENOSPC => "No space left",
+        Errno::EROFS => "Read-only filesystem",
         _ => "Operation failed",
     };
     let _ = writeln!(b, "yaesh: {description} ({e})");
@@ -110,7 +110,7 @@ extern "C" fn main(stack: *const usize) -> ! {
             Ok(None) => syscall::exit(last_status),
             Err(e) => {
                 report(e);
-                if e.0 != 7 {
+                if e != Errno::E2BIG {
                     syscall::exit(1);
                 }
                 last_status = 2;

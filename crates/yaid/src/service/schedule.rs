@@ -116,7 +116,7 @@ impl Manager<'_> {
                                 "{}: sent SIGKILL after stop timeout",
                                 self.config.name(id)
                             )),
-                            Err(e) if e.0 == 3 => {}
+                            Err(e) if e == Errno::ESRCH => {}
                             Err(e) => {
                                 log.error(format_args!("{}: SIGKILL: {e}", self.config.name(id)))
                             }

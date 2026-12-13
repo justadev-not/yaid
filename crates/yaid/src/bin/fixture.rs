@@ -171,7 +171,7 @@ extern "C" fn fixture_main(stack: *const usize) -> ! {
                     syscall::exit(122);
                 }
                 match syscall::recv_packet(&fd, &mut data) {
-                    Ok(0) | Err(syscall::Errno(104)) if kind == 3 => {}
+                    Ok(0) | Err(syscall::Errno::ECONNRESET) if kind == 3 => {}
                     Ok(n) if kind != 3 => {
                         if !p::decode(&data[..n]).is_some_and(|(op, body)| {
                             op == p::REPLY && body.len() >= 8 && p::cursor(&body[..4]) == Some(1)

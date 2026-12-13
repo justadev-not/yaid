@@ -37,7 +37,7 @@ fn open_parent(path: &CStr) -> Result<(Fd, &CStr)> {
 fn check_name(parent: &Fd, name: &CStr, expected: &Fd) -> Result<()> {
     let actual = syscall::open_at(parent, name, O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW)?;
     if syscall::file_identity(expected)? != syscall::file_identity(&actual)? {
-        return Err(Errno(116));
+        return Err(Errno::ESTALE);
     }
     Ok(())
 }

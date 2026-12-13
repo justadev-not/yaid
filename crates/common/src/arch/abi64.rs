@@ -1,6 +1,12 @@
 //! Linux UAPI values for the supported 64-bit ABI. Layouts are checked below.
 //! Definitions follow the kernel's wire ABI, not libc's public types.
 
+pub const F_GETFD: usize = 1;
+pub const F_SETFD: usize = 2;
+pub const F_DUPFD_CLOEXEC: usize = 1030;
+pub const TIOCSCTTY: usize = 0x540e;
+pub const TIOCGWINSZ: usize = 0x5413;
+
 pub const AT_FDCWD: i32 = -100;
 pub const AT_SYMLINK_NOFOLLOW: usize = 0x100;
 pub const O_RDONLY: usize = 0;

@@ -66,7 +66,7 @@ pub fn read_regular_bytes<'a>(fd: &Fd, buffer: &'a mut [u8], trusted: bool) -> R
             let mut extra = [0u8; 1];
             match read(fd, &mut extra) {
                 Ok(0) => break,
-                Ok(_) => return Err(Errno(27)),
+                Ok(_) => return Err(Errno::EFBIG),
                 Err(Errno::EINTR) => continue,
                 Err(e) => return Err(e),
             }
@@ -99,6 +99,9 @@ mod tests {
             b"a\xff\0"
         );
         rewind(&fd).unwrap();
-        assert_eq!(read_regular_bytes(&fd, &mut [0; 2], false), Err(Errno(27)));
+        assert_eq!(
+            read_regular_bytes(&fd, &mut [0; 2], false),
+            Err(Errno::EFBIG)
+        );
     }
 }

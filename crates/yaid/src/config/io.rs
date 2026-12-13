@@ -25,9 +25,9 @@ pub(super) fn account_definition(total: &mut usize, name: usize, len: usize) -> 
         .checked_add(8)
         .and_then(|n| n.checked_add(name))
         .and_then(|n| n.checked_add(len))
-        .ok_or(Errno(7))?;
+        .ok_or(Errno::E2BIG)?;
     if *total > limits::CONFIG_SNAPSHOT_BYTES {
-        return Err(Errno(7));
+        return Err(Errno::E2BIG);
     }
     Ok(())
 }
@@ -74,7 +74,7 @@ fn scan_files(
             let entry = entry?;
             scanned += 1;
             if scanned > limits::DIRECTORY_ENTRIES {
-                return Err(Errno(7));
+                return Err(Errno::E2BIG);
             }
             let Ok(name) = entry.name.to_str() else {
                 continue;
@@ -84,7 +84,7 @@ fn scan_files(
             }
             definitions += 1;
             if definitions > limits::SERVICES {
-                return Err(Errno(7));
+                return Err(Errno::E2BIG);
             }
             let mut path = [0u8; limits::NAME_BYTES + 1];
             path[..name.len()].copy_from_slice(name.as_bytes());
@@ -120,7 +120,7 @@ pub fn load(config: &mut Config, log: &Logger) -> Result<(), Errno> {
                     if let Err(e) = parse_service(config, name, text) {
                         log.error(format_args!("{name}: {e}"));
                         if e.reason == "string capacity" {
-                            return Err(Errno(7));
+                            return Err(Errno::E2BIG);
                         }
                     }
                 }
@@ -129,7 +129,7 @@ pub fn load(config: &mut Config, log: &Logger) -> Result<(), Errno> {
         }
         Ok(())
     });
-    if loaded == Err(Errno(7)) {
+    if loaded == Err(Errno::E2BIG) {
         log.error(format_args!(
             "Configuration capacity exceeded (definitions, entries, strings or snapshot bytes)"
         ));
@@ -171,7 +171,7 @@ pub fn load_snapshot(config: &mut Config, log: &Logger, fd: &syscall::Fd) -> Res
         syscall::read_exact(fd, &mut word)?;
         let len = u32::from_le_bytes(word) as usize;
         if n > name.len() || len > data.len() {
-            return Err(Errno(7));
+            return Err(Errno::E2BIG);
         }
         account_definition(&mut total, n, len)?;
         syscall::read_exact(fd, &mut name[..n])?;

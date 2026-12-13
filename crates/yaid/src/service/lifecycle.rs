@@ -105,7 +105,7 @@ impl Manager<'_> {
             // Startup failure: terminate the known process and wait for its
             // reap before recycling the slot or launching another instance.
             if let Err(e) = syscall::pidfd_signal(&p.pidfd, self.config.services[id].stop_signal) {
-                if e.0 != 3 {
+                if e != Errno::ESRCH {
                     log.error(format_args!("{}: stop signal: {e}", self.config.name(id)));
                 }
             }

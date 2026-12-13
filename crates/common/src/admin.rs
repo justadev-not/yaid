@@ -21,7 +21,7 @@ pub fn operation(command: &[u8]) -> Option<(u16, bool)> {
 fn remaining(deadline: u64) -> Result<i32> {
     let ms = deadline.saturating_sub(syscall::monotonic_ms()?);
     if ms == 0 {
-        Err(Errno(110))
+        Err(Errno::ETIMEDOUT)
     } else {
         Ok(ms.min(i32::MAX as u64) as i32)
     }
@@ -34,7 +34,7 @@ pub fn request(op: u16, name: &[u8]) -> Result<bool> {
     // Bound a listing even while records are being appended or reloaded.
     for _ in 0..1024 {
         if syscall::monotonic_ms()? >= deadline {
-            return Err(Errno(110));
+            return Err(Errno::ETIMEDOUT);
         }
         let fd = loop {
             let ms = remaining(deadline)?;
@@ -46,7 +46,7 @@ pub fn request(op: u16, name: &[u8]) -> Result<bool> {
             }
         };
         if syscall::peer_uid(&fd)? != 0 {
-            return Err(Errno(13));
+            return Err(Errno::EACCES);
         }
         let mut bytes = [0u8; p::MAX];
         let c = cursor.to_le_bytes();
@@ -60,7 +60,7 @@ pub fn request(op: u16, name: &[u8]) -> Result<bool> {
                 Err(Errno::EINTR) => continue,
                 Err(Errno::EAGAIN) => match syscall::wait_writable(&fd, ms) {
                     Ok(true) | Err(Errno::EINTR) => continue,
-                    Ok(false) => return Err(Errno(110)),
+                    Ok(false) => return Err(Errno::ETIMEDOUT),
                     Err(e) => return Err(e),
                 },
                 Err(e) => return Err(e),
@@ -70,7 +70,7 @@ pub fn request(op: u16, name: &[u8]) -> Result<bool> {
             let ms = remaining(deadline)?;
             match syscall::wait_readable(&fd, ms) {
                 Ok(true) => {}
-                Ok(false) => return Err(Errno(110)),
+                Ok(false) => return Err(Errno::ETIMEDOUT),
                 Err(Errno::EINTR) => continue,
                 Err(e) => return Err(e),
             }
@@ -100,5 +100,5 @@ pub fn request(op: u16, name: &[u8]) -> Result<bool> {
         }
         cursor = next;
     }
-    Err(Errno(7))
+    Err(Errno::E2BIG)
 }

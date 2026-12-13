@@ -108,7 +108,7 @@ impl Group {
             self.name()?,
             O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC,
         ) {
-            Err(e) if matches!(e.0, 2 | 19) => Ok(false),
+            Err(e) if matches!(e, Errno::ENOENT | Errno::ENODEV) => Ok(false),
             Err(e) => Err(e),
             Ok(current) => {
                 let a = syscall::file_identity(&self.dir)?;
@@ -129,20 +129,20 @@ impl Group {
         ) {
             Ok(fd) => match ack_events(&fd) {
                 Ok(()) => Ok(false),
-                Err(e) if matches!(e.0, 2 | 19) => Ok(true),
+                Err(e) if matches!(e, Errno::ENOENT | Errno::ENODEV) => Ok(true),
                 Err(e) => Err(e),
             },
-            Err(e) if matches!(e.0, 2 | 19) => Ok(true),
+            Err(e) if matches!(e, Errno::ENOENT | Errno::ENODEV) => Ok(true),
             Err(e) => Err(e),
         }
     }
     pub fn kill(&self) -> Result<()> {
         match syscall::open_at(&self.dir, c"cgroup.kill", O_WRONLY | O_CLOEXEC | O_NOFOLLOW) {
             Ok(fd) => match syscall::write_all(fd.raw(), b"1") {
-                Err(e) if matches!(e.0, 2 | 19) && self.removed()? => Ok(()),
+                Err(e) if matches!(e, Errno::ENOENT | Errno::ENODEV) && self.removed()? => Ok(()),
                 other => other,
             },
-            Err(e) if matches!(e.0, 2 | 19) && self.removed()? => Ok(()),
+            Err(e) if matches!(e, Errno::ENOENT | Errno::ENODEV) && self.removed()? => Ok(()),
             Err(e) => Err(e),
         }
     }
@@ -166,12 +166,16 @@ impl Group {
             O_RDONLY | O_CLOEXEC | O_NOFOLLOW,
         ) {
             Ok(fd) => fd,
-            Err(e) if matches!(e.0, 2 | 19) && self.removed()? => return Ok(true),
+            Err(e) if matches!(e, Errno::ENOENT | Errno::ENODEV) && self.removed()? => {
+                return Ok(true);
+            }
             Err(e) => return Err(e),
         };
         let mut b = [0; 512];
         let n = match syscall::read(&fd, &mut b) {
-            Err(e) if matches!(e.0, 2 | 19) && self.removed()? => return Ok(true),
+            Err(e) if matches!(e, Errno::ENOENT | Errno::ENODEV) && self.removed()? => {
+                return Ok(true);
+            }
             other => other?,
         };
         if n == 0 && self.removed()? {
@@ -190,19 +194,19 @@ impl Group {
         // cgroup.events is recursive: if empty, nested groups can be pruned.
         // Never remove a pathname which no longer identifies our group.
         if !self.same_name()? {
-            return Err(Errno(116));
+            return Err(Errno::ESTALE);
         }
         if !prune_empty(&self.dir)? {
             return Ok(false);
         }
         if !self.same_name()? {
             // Renamed or replaced: retain ownership until externally deleted.
-            return Err(Errno(116)); // ESTALE
+            return Err(Errno::ESTALE); // ESTALE
         }
         match syscall::unlink_at(&self.root, self.name()?, true) {
             Ok(()) => Ok(true),
             Err(Errno::ENOENT) => self.removed(),
-            Err(e) if matches!(e.0, 16 | 39) => Ok(false),
+            Err(e) if matches!(e, Errno::EBUSY | Errno::ENOTEMPTY) => Ok(false),
             Err(e) => Err(e),
         }
     }
@@ -282,7 +286,7 @@ fn terminate_members(
         }
         for &b in &buf[..n] {
             if b == b'\n' {
-                *budget = budget.checked_sub(1).ok_or(Errno(7))?;
+                *budget = budget.checked_sub(1).ok_or(Errno::E2BIG)?;
                 if let Ok(pid) = core::str::from_utf8(&number[..used])
                     .unwrap_or("")
                     .parse::<i32>()
@@ -315,7 +319,7 @@ fn terminate_tree(
     tasks: &mut usize,
 ) -> Result<()> {
     if depth > crate::limits::CGROUP_DEPTH {
-        return Err(Errno(7));
+        return Err(Errno::E2BIG);
     }
     terminate_members(mount, dir, skip, signal, tasks)?;
     syscall::rewind(dir)?;
@@ -329,7 +333,7 @@ fn terminate_tree(
             return Ok(());
         }
         for entry in yaid_common::kernel_records::directory_entries(&bytes[..n]) {
-            *entries = entries.checked_sub(1).ok_or(Errno(7))?;
+            *entries = entries.checked_sub(1).ok_or(Errno::E2BIG)?;
             let entry = entry?;
             let name = entry.name;
             if entry.kind != yaid_common::kernel_records::DT_DIR
@@ -341,7 +345,7 @@ fn terminate_tree(
                 Ok(child) => {
                     terminate_tree(mount, &child, skip, signal, depth + 1, entries, tasks)?
                 }
-                Err(e) if matches!(e.0, 2 | 19) => {}
+                Err(e) if matches!(e, Errno::ENOENT | Errno::ENODEV) => {}
                 Err(e) => return Err(e),
             }
         }
@@ -360,7 +364,7 @@ fn next_child(dir: &Fd, budget: &mut usize) -> Result<Option<[u8; 256]>> {
             return Ok(None);
         }
         for entry in yaid_common::kernel_records::directory_entries(&bytes[..n]) {
-            *budget = budget.checked_sub(1).ok_or(Errno(7))?;
+            *budget = budget.checked_sub(1).ok_or(Errno::E2BIG)?;
             let entry = entry?;
             let name = entry.name;
             if entry.kind != yaid_common::kernel_records::DT_DIR
@@ -394,7 +398,7 @@ fn prune_with_budget(root: &Fd, mut budget: usize) -> Result<bool> {
     while budget > 0 {
         let dir = current.as_ref().unwrap_or(root);
         let child = match next_child(dir, &mut budget) {
-            Err(Errno(7)) if budget == 0 => break,
+            Err(Errno::E2BIG) if budget == 0 => break,
             other => other?,
         };
         match child {
@@ -408,7 +412,7 @@ fn prune_with_budget(root: &Fd, mut budget: usize) -> Result<bool> {
                 let bytes = name.to_bytes();
                 let end = len + usize::from(len != 0) + bytes.len();
                 if end >= path.len() {
-                    return Err(Errno(36));
+                    return Err(Errno::ENAMETOOLONG);
                 }
                 if len != 0 {
                     path[len] = b'/';
@@ -441,18 +445,22 @@ fn prune_with_budget(root: &Fd, mut budget: usize) -> Result<bool> {
                     Ok(new) if syscall::file_identity(&leaf)? == syscall::file_identity(&new)? => {
                         match syscall::unlink_at(parent, name, true) {
                             Ok(()) | Err(Errno::ENOENT) => progress = true,
-                            Err(Errno(16 | 39)) => return Ok(false),
+                            Err(Errno::EBUSY | Errno::ENOTEMPTY) => return Ok(false),
                             Err(e) => return Err(e),
                         }
                     }
-                    Ok(_) => return Err(Errno(116)),
+                    Ok(_) => return Err(Errno::ESTALE),
                     Err(Errno::ENOENT) => progress = true,
                     Err(e) => return Err(e),
                 }
             }
         }
     }
-    if progress { Ok(false) } else { Err(Errno(7)) }
+    if progress {
+        Ok(false)
+    } else {
+        Err(Errno::E2BIG)
+    }
 }
 pub fn ack_events(fd: &Fd) -> Result<()> {
     syscall::rewind(fd)?;

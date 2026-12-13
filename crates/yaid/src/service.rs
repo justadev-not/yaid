@@ -16,7 +16,7 @@ use crate::{
 };
 use yaid_common::{
     abi::*,
-    syscall::{self, ChildExit, Fd, Result},
+    syscall::{self, ChildExit, Errno, Fd, Result},
 };
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

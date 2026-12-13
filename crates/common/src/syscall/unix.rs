@@ -122,7 +122,7 @@ pub fn recv_packet(fd: &Fd, bytes: &mut [u8]) -> Result<usize> {
         )
     })?;
     if n > bytes.len() || msg.flags & (MSG_TRUNC | MSG_CTRUNC) != 0 {
-        return Err(Errno(90));
+        return Err(Errno::EMSGSIZE);
     }
     Ok(n)
 }

@@ -103,7 +103,14 @@ pub fn duplicate_above(fd: &Fd, minimum: i32) -> Result<Fd> {
     Fd::from_result(unsafe {
         call(
             nr::FCNTL,
-            [fd.raw() as usize, 1030, minimum as usize, 0, 0, 0],
+            [
+                fd.raw() as usize,
+                F_DUPFD_CLOEXEC,
+                minimum as usize,
+                0,
+                0,
+                0,
+            ],
         )
     })
 }
@@ -115,7 +122,7 @@ pub unsafe fn inherit_readiness(fd: &Fd, target: i32) -> Result<()> {
         return Err(Errno::EINVAL);
     }
     if fd.raw() == target {
-        decode(unsafe { call(nr::FCNTL, [target as usize, 2, 0, 0, 0, 0]) }).map(|_| ())
+        decode(unsafe { call(nr::FCNTL, [target as usize, F_SETFD, 0, 0, 0, 0]) }).map(|_| ())
     } else {
         decode(unsafe { call(nr::DUP3, [fd.raw() as usize, target as usize, 0, 0, 0, 0]) })
             .map(|_| ())
@@ -255,7 +262,7 @@ pub unsafe fn child_setup_tty(
         if let Some(path) = tty {
             let fd = open(path, O_RDWR | O_NOCTTY | O_CLOEXEC | O_NOFOLLOW)?;
             // Never forcibly steal a controlling terminal from another session.
-            decode(call(nr::IOCTL, [fd.raw() as usize, 0x540e, 0, 0, 0, 0]))?;
+            decode(call(nr::IOCTL, [fd.raw() as usize, TIOCSCTTY, 0, 0, 0, 0]))?;
             duplicate_standard(fd.raw())?;
         } else if null_output || null_input {
             let fd = open(c"/dev/null", O_RDWR | O_CLOEXEC)?;

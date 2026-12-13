@@ -121,7 +121,12 @@ impl Control {
             let fd = match syscall::accept(&self.listener) {
                 Ok(fd) => fd,
                 Err(Errno::EINTR) => continue,
-                Err(e) if matches!(e.0, 23 | 24 | 12 | 105) => {
+                Err(e)
+                    if matches!(
+                        e,
+                        Errno::ENFILE | Errno::EMFILE | Errno::ENOMEM | Errno::ENOBUFS
+                    ) =>
+                {
                     if syscall::epoll_remove(epoll, &self.listener).is_ok() {
                         self.retry = Some(now.saturating_add(limits::IPC_RETRY_MS));
                     }
