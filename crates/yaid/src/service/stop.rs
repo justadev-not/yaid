@@ -248,7 +248,7 @@ impl Manager<'_> {
                     && self.live(j)
                     && self.config.services[j].deps[..self.config.services[j].depc]
                         .iter()
-                        .any(|d| d.id == Some(i))
+                        .any(|d| d.id() == Some(i))
             });
             if !dependent {
                 candidates[i] = true;

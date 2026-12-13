@@ -372,7 +372,7 @@ impl<'a> Manager<'a> {
                 manager.slots[id].deadline = now.saturating_add(s.dependency_timeout);
             }
             for d in &s.deps[..s.depc] {
-                if d.id.is_none() && d.relation == Relation::Wants {
+                if d.id().is_none() && d.relation == Relation::Wants {
                     log.warn(format_args!(
                         "{}: optional dependency {} missing",
                         manager.config.name(id),
@@ -407,7 +407,7 @@ impl<'a> Manager<'a> {
         let s = &self.config.services[id];
         let mut wait = false;
         for d in &s.deps[..s.depc] {
-            let Some(dep) = d.id else {
+            let Some(dep) = d.id() else {
                 if d.relation == Relation::Requires {
                     return Outcome::Failure;
                 }

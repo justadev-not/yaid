@@ -46,9 +46,18 @@ impl Text {
 pub struct Dependency {
     pub name: Text,
     pub relation: Relation,
-    pub id: Option<usize>,
+    id: Option<core::num::NonZeroU16>,
 }
 impl Dependency {
+    pub fn id(&self) -> Option<usize> {
+        self.id.map(|id| usize::from(id.get()) - 1)
+    }
+    pub(crate) fn set_id(&mut self, id: Option<usize>) {
+        self.id = id.map(|id| {
+            assert!(id < limits::SERVICES);
+            core::num::NonZeroU16::new((id + 1) as u16).unwrap()
+        });
+    }
     const EMPTY: Self = Self {
         name: Text::EMPTY,
         relation: Relation::After,
@@ -762,7 +771,8 @@ fn finalize(config: &mut Config, log: &Logger) {
     for i in 0..config.count {
         for j in 0..config.services[i].depc {
             let d = config.services[i].deps[j];
-            config.services[i].deps[j].id = config.find(config.text(d.name));
+            let id = config.find(config.text(d.name));
+            config.services[i].deps[j].set_id(id);
         }
     }
     log.info(format_args!("Loaded {} services", config.count));
@@ -781,7 +791,7 @@ fn validate_handover(config: &Config, log: &Logger) -> Result<(), Errno> {
         for owner in 0..config.count {
             let def = &config.services[owner];
             for dep in &def.deps[..def.depc] {
-                if dep.id != Some(id) {
+                if dep.id() != Some(id) {
                     continue;
                 }
                 if Some(owner) != root || dep.relation != Relation::Wants {
@@ -884,7 +894,7 @@ pub fn validate(config: &Config, log: &Logger) -> Option<usize> {
     for i in 0..config.count {
         let s = &config.services[i];
         for d in &s.deps[..s.depc] {
-            if d.id.is_none() {
+            if d.id().is_none() {
                 match d.relation {
                     Relation::Requires => {
                         valid = false;
@@ -910,6 +920,18 @@ pub fn validate(config: &Config, log: &Logger) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn dependency_index_storage_is_compact() {
+        assert_eq!(core::mem::size_of::<Dependency>(), 12);
+        let mut dep = Dependency::EMPTY;
+        assert_eq!(dep.id(), None);
+        for id in [0, limits::SERVICES - 1] {
+            dep.set_id(Some(id));
+            assert_eq!(dep.id(), Some(id));
+        }
+        dep.set_id(None);
+        assert_eq!(dep.id(), None);
+    }
     #[test]
     fn post_boot_console_is_optional_leaf() {
         let mut cfg = Config::new();

@@ -40,7 +40,7 @@ impl Graph {
                 if d.relation == Relation::After {
                     continue;
                 }
-                if let Some(id) = d.id
+                if let Some(id) = d.id()
                     && !g.selected[id]
                 {
                     g.selected[id] = true;
@@ -92,7 +92,7 @@ fn cycle_members(config: &Config, selected: &[bool; limits::SERVICES]) -> [bool;
             let v = frame.node;
             let def = &config.services[v];
             if frame.edge < def.depc {
-                let dep = def.deps[frame.edge].id;
+                let dep = def.deps[frame.edge].id();
                 frame.edge += 1;
                 let Some(w) = dep else { continue };
                 if !selected[w] {
@@ -173,7 +173,8 @@ mod tests {
         for id in 0..cfg.count {
             for i in 0..cfg.services[id].depc {
                 let name = cfg.services[id].deps[i].name;
-                cfg.services[id].deps[i].id = cfg.find(cfg.text(name));
+                let resolved = cfg.find(cfg.text(name));
+                cfg.services[id].deps[i].set_id(resolved);
             }
         }
         let g = Graph::build(&cfg, 0);
