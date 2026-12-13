@@ -491,9 +491,7 @@ impl Manager<'_> {
                 continue;
             }
             slot.state = State::Queued;
-            if !self.boot_reported {
-                slot.boot_outcome = Outcome::Pending;
-            }
+            // A retry changes the current attempt, not its first boot outcome.
             slot.attempt_failed = false;
             slot.desired = true;
             slot.start_count = 0;
@@ -506,6 +504,24 @@ impl Manager<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn manual_retry_keeps_first_boot_outcome() {
+        let mut config = Config::new();
+        let mut staging = Config::new();
+        config.cgroups = false;
+        crate::config::parse_service(&mut config, "default.target", "[service]\ntype=target")
+            .unwrap();
+        let log = Logger::validation();
+        // This is the only host test that claims the manager's static slots.
+        let mut manager = unsafe { Manager::boot(&mut config, &mut staging, Some(0), &log) };
+        for outcome in [Outcome::Failure, Outcome::Success] {
+            manager.slots[0].state = State::Failed;
+            manager.slots[0].boot_outcome = outcome;
+            manager.request_start(0, 100, &log).unwrap();
+            assert_eq!(manager.slots[0].state, State::Queued);
+            assert_eq!(manager.slots[0].boot_outcome, outcome);
+        }
+    }
     #[test]
     fn current_attempt_not_boot_result() {
         let mut slot = Slot::EMPTY;
