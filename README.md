@@ -15,8 +15,7 @@ single-threaded `epoll` loop. Storage limits are set at compile time.
 
 yaid is experimental and under active development. Configuration, commands and
 protocols may change without backwards compatibility. Development is
-AI-assisted. The implementation has not undergone an independent security
-audit.
+AI-assisted.
 
 ## Programs
 
